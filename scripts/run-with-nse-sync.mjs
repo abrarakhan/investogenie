@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, marketHolidayDates, refreshMarketHolidays } from "../lib/market-calendar.mjs";
-import { getIndiaPostCloseQuoteDate } from "../lib/postCloseQuoteWindow.mjs";
+import { planIndiaPostCloseStage } from "../lib/postCloseQuoteWindow.mjs";
 import { createTradeRecoveryRunner } from "../lib/tradeRecoveryRunner.mjs";
 import { startEodScheduler } from "./eod-scheduler.mjs";
 import { startMlSnapshotScheduler } from "./ml-snapshot-scheduler.mjs";
@@ -631,7 +631,10 @@ async function runQuoteRefreshRequest(trigger) {
   return body;
 }
 
-let lastIndiaPostCloseQuoteDate = null;
+let lastIndiaPostCloseQuoteSyncDate = null;
+let lastIndiaPostCloseRecoveryDate = null;
+let indiaPostCloseRecoveryAttemptsDate = null;
+let indiaPostCloseRecoveryAttempts = 0;
 const runTradeRecovery = createTradeRecoveryRunner({
   spawnFn: spawn,
   python,
@@ -718,11 +721,18 @@ async function runMarketHoursQuoteRefresh(trigger) {
     return;
   }
   const indiaOpen = isIndiaMarketOpen();
-  const indiaPostCloseDate = !indiaOpen
-    ? getIndiaPostCloseQuoteDate(new Date(), lastIndiaPostCloseQuoteDate, isTradingDay)
+  const indiaPostClose = !indiaOpen
+    ? planIndiaPostCloseStage({
+        now: new Date(),
+        isTradingDayFn: isTradingDay,
+        lastQuoteSyncDate: lastIndiaPostCloseQuoteSyncDate,
+        lastRecoveryDate: lastIndiaPostCloseRecoveryDate,
+        recoveryAttemptsDate: indiaPostCloseRecoveryAttemptsDate,
+        recoveryAttempts: indiaPostCloseRecoveryAttempts,
+      })
     : null;
   const usOpen = !usQuoteDisabled && isUsMarketOpen();
-  if (!indiaOpen && !indiaPostCloseDate && !usOpen) {
+  if (!indiaOpen && !indiaPostClose && !usOpen) {
     console.log(`[market-hours-quotes] skipping ${trigger}; India and US markets are closed`);
     return;
   }
@@ -732,7 +742,7 @@ async function runMarketHoursQuoteRefresh(trigger) {
   }
 
   const openMarkets = [
-    indiaOpen ? "NSE/BSE" : indiaPostCloseDate ? "NSE/BSE post-close" : null,
+    indiaOpen ? "NSE/BSE" : indiaPostClose ? "NSE/BSE post-close" : null,
     usOpen ? "US" : null,
   ].filter(Boolean).join(" + ");
   marketHoursQuoteRefreshPromise = (async () => {
@@ -744,12 +754,22 @@ async function runMarketHoursQuoteRefresh(trigger) {
         console.error(`[market-hours-quotes] ${trigger} priority fallback failed: ${error.message}`);
       }
       await runIndiaLiveQuoteSync(trigger);
-    } else if (indiaPostCloseDate) {
-      const syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
-      if (syncResult?.ran) {
+    } else if (indiaPostClose) {
+      if (indiaPostClose.runQuoteSync) {
+        const syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
+        if (syncResult?.ran) {
+          lastIndiaPostCloseQuoteSyncDate = indiaPostClose.date;
+        }
+      }
+      if (indiaPostClose.runRecovery && lastIndiaPostCloseQuoteSyncDate === indiaPostClose.date) {
+        if (indiaPostCloseRecoveryAttemptsDate !== indiaPostClose.date) {
+          indiaPostCloseRecoveryAttemptsDate = indiaPostClose.date;
+          indiaPostCloseRecoveryAttempts = 0;
+        }
+        indiaPostCloseRecoveryAttempts += 1;
         const recResult = await runTradeRecovery("IN", "EOD", "post-close");
         if (recResult?.ran) {
-          lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
+          lastIndiaPostCloseRecoveryDate = indiaPostClose.date;
         }
       }
     } else {

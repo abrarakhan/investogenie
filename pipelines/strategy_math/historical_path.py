@@ -40,13 +40,13 @@ def _normalize_split_bars(
 ) -> list[tuple[str, float, float, float, float]]:
     """Align historical bars to the live quote's unadjusted price scale.
 
-    - When `price_scale != 1.0` (derived from `daily_ohlcv.unadjusted_close / close` on
-      adjusted series like US Yahoo EOD), apply exact uniform rescaling so every split
-      and dividend ratio (including 6:5, 5:4, 3:2) matches the live quote scale.
-    - When `price_scale == 1.0` (raw NSE Bhavcopy bars), only rescale downward split
-      discontinuities (`ratio <= 0.55`, e.g. 2:1 / 5:1 / 10:1 splits) so genuine upward
-      gaps are never misread as splits. Small raw bonuses (e.g. 5:4) await an explicit
-      corporate-actions table rather than risking false positives on 15-20% circuit days.
+    - When `price_scale != 1.0` (derived from the latest completed bar's
+      `daily_ohlcv.unadjusted_close / close` on an already-adjusted series like US Yahoo EOD),
+      uniformly shifts all adjusted bars onto the latest bar's unadjusted quote scale.
+    - When `price_scale == 1.0` (raw NSE Bhavcopy bars or legacy rows without `unadjusted_close`),
+      only rescales downward split discontinuities (`ratio <= 0.55`, e.g. 2:1 / 5:1 / 10:1 splits)
+      so genuine upward gaps are never misread as splits. Small raw bonuses (e.g. 5:4) await an
+      explicit corporate-actions table rather than risking false positives on 15-20% circuit days.
     """
     if not bars:
         return []
