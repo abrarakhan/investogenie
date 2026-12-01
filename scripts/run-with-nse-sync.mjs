@@ -983,15 +983,16 @@ function stopSectorThrust(signal) {
   sectorThrustRunner.stopAll(signal);
 }
 
-function runCorporateActionsSync(date) {
+function runCorporateActionsSync(date, scope = "nightly") {
   return new Promise((resolveRun, rejectRun) => {
     let killTimer = null;
-    const child = spawn(python, [corporateActionsPipeline], { cwd: root, env: process.env, stdio: "inherit" });
+    const timeoutMs = scope === "full" ? Math.max(corporateActionsTimeoutMs, 25 * 60 * 1000) : corporateActionsTimeoutMs;
+    const child = spawn(python, [corporateActionsPipeline, "--scope", scope], { cwd: root, env: process.env, stdio: "inherit" });
     corporateActionsChild = child;
     const killer = setTimeout(() => {
       try { child.kill("SIGTERM"); } catch {}
       killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5_000);
-    }, corporateActionsTimeoutMs);
+    }, timeoutMs);
     child.once("error", (error) => {
       clearTimeout(killer);
       if (killTimer) clearTimeout(killTimer);
@@ -1004,17 +1005,19 @@ function runCorporateActionsSync(date) {
       corporateActionsChild = null;
       if (code === 0 && !signal) resolveRun({ ran: true });
       else if (shuttingDown) resolveRun({ ran: false });
-      else rejectRun(new Error(`corporate actions sync (${date}) exited ${signal ?? code}`));
+      else rejectRun(new Error(`corporate actions sync (${date}, ${scope}) exited ${signal ?? code}`));
     });
   });
 }
 
 function scheduleCorporateActionsSync() {
   if (corporateActionsDisabled || !python || !existsSync(corporateActionsPipeline)) return;
-  console.log("[corporate-actions] split/bonus refresh nightly 22:30-23:45 IST (up to 3 attempts)");
+  console.log("[corporate-actions] split/bonus refresh nightly 22:30-23:45 IST (priority+unchecked; full sweep Sundays)");
   corporateActionsTimer = setInterval(() => {
     if (shuttingDown || corporateActionsChild) return;
+    const now = new Date();
     const date = planDailyJob({
+      now,
       lastCompletedDate: lastCorporateActionsDate,
       attemptsDate: corporateActionsAttemptsDate,
       attempts: corporateActionsAttempts,
@@ -1022,12 +1025,14 @@ function scheduleCorporateActionsSync() {
       endMinute: 23 * 60 + 45,
     });
     if (!date) return;
+    const weekdayIst = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }).format(now);
+    const scope = weekdayIst === "Sun" ? "full" : "nightly";
     if (corporateActionsAttemptsDate !== date) {
       corporateActionsAttemptsDate = date;
       corporateActionsAttempts = 0;
     }
     corporateActionsAttempts += 1;
-    runCorporateActionsSync(date)
+    runCorporateActionsSync(date, scope)
       .then((res) => {
         if (res?.ran) lastCorporateActionsDate = date;
       })

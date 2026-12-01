@@ -36,6 +36,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", default=os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL))
     parser.add_argument("--exchange", choices=["ALL", *sorted(SUFFIX)], default="ALL")
+    parser.add_argument("--scope", choices=["nightly", "full"], default="nightly")
+    parser.add_argument("--unchecked-limit", type=int, default=300)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--batch-size", type=int, default=50)
     parser.add_argument("--sleep", type=float, default=0.5)
@@ -228,6 +230,49 @@ def upsert(conn, rows: list[tuple]) -> int:
     return len(rows)
 
 
+def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]) -> list:
+    """Load active stocks on `exchange` whose corporate actions have never been checked."""
+    if limit <= 0:
+        return []
+    from india_quotes_sync import Asset
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select a.id::text, a.ticker
+              from public.assets a
+             where a.country = 'IN'
+               and a.exchange = %s
+               and a.asset_class = 'STOCK'
+               and a.is_active
+               and a.corporate_actions_checked_at is null
+               and exists (select 1 from public.daily_ohlcv o where o.asset_id = a.id)
+             order by a.ticker asc
+             limit %s
+            """,
+            (exchange, limit + len(exclude_ids)),
+        )
+        out = []
+        for aid, ticker in cur.fetchall():
+            if aid in exclude_ids:
+                continue
+            out.append(Asset(asset_id=aid, ticker=ticker, previous_close=None, ledger_open=False))
+            if len(out) >= limit:
+                break
+        return out
+
+
+def mark_assets_checked(conn, asset_ids: list[str]) -> None:
+    if not asset_ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "update public.assets set corporate_actions_checked_at = now() where id = any(%s::uuid[])",
+            (asset_ids,),
+        )
+    conn.commit()
+
+
 def main() -> None:
     args = parse_args()
     since = date.today() - timedelta(days=366 * max(1, args.years))
@@ -236,8 +281,17 @@ def main() -> None:
     scanned = batches_failed = batches = written = 0
     try:
         for exchange in exchanges:
-            assets = load_assets(conn, exchange, args.limit, priority_only=True)
-            print(f"{exchange}: {len(assets)} priority stocks, ex-dates since {since}")
+            if args.scope == "full":
+                assets = load_assets(conn, exchange, args.limit, priority_only=False)
+                label = "active (full weekly)"
+            else:
+                priority = load_assets(conn, exchange, args.limit, priority_only=True)
+                unchecked = load_unchecked_assets(
+                    conn, exchange, max(0, args.unchecked_limit), {a.asset_id for a in priority}
+                )
+                assets = priority + unchecked
+                label = f"priority ({len(priority)}) + unchecked ({len(unchecked)})"
+            print(f"{exchange}: {len(assets)} {label} stocks, ex-dates since {since}")
             for start in range(0, len(assets), args.batch_size):
                 batch = assets[start : start + args.batch_size]
                 batches += 1
@@ -251,6 +305,7 @@ def main() -> None:
                     rows = resolve_verdicts(conn, raw_rows, y_closes)
                     if not args.dry_run:
                         written += upsert(conn, rows)
+                        mark_assets_checked(conn, list(found.keys()))
                     for row in rows:
                         print(f"  {exchange} {row[0][:8]} ex={row[1]} ratio={row[2]} verdict={row[4]}")
                 if args.sleep > 0:
