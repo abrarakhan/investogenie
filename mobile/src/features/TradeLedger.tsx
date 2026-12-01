@@ -111,6 +111,18 @@ export default function TradeLedger({ market }: { market: Market }) {
         <View style={styles.rowBetween}><Text style={styles.revisedPlanTitle}>LIVE REVISED PLAN</Text><Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : item.revisedPlan.action === "EXTEND_RUNNER" ? styles.goodValue : styles.warningValue}>{item.revisedPlan.label.toUpperCase()}</Text></View>
         <Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : styles.evidenceTitle}>{item.revisedPlan.action === "EXIT" ? `ACTION NOW: Exit the remaining ${item.remainingQuantity} shares at the next executable market price. Do not wait for the old target.` : item.revisedPlan.action === "EXTEND_RUNNER" ? `ACTION NOW: Hold toward ${item.revisedPlan.revisedTarget === null ? "--" : money(item.revisedPlan.revisedTarget, market)} while protecting at ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}.` : item.revisedPlan.action === "PROTECT_RECOVERY" ? `ACTION NOW: Hold only above ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}; exit the remaining shares if that level trades.` : `ACTION NOW: Follow the displayed target and protection level for the remaining ${item.remainingQuantity} shares.`}</Text>
         <View style={styles.metricRow}><Metric label="REVISED OBJECTIVE" value={item.revisedPlan.revisedTarget === null ? "--" : money(item.revisedPlan.revisedTarget, market)} positive={item.revisedPlan.revisedTarget !== null} /><Metric label={item.revisedPlan.action === "EXIT" ? "OLD STOP · REFERENCE" : "PROTECT AT"} value={item.revisedPlan.action === "EXIT" || item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)} /><Metric label="UPSIDE LEFT" value={pct(item.revisedPlan.remainingUpsidePct)} positive={(item.revisedPlan.remainingUpsidePct ?? 0) > 0} /></View>
+        {item.revisedPlan.action === "PROTECT_RECOVERY" && (item.revisedPlan.historicalTarget !== null && item.revisedPlan.historicalTarget !== undefined) && (
+          <Text style={styles.recoveryMeta}>
+            {[
+              `Past-path: ${item.revisedPlan.historicalMedianTarget ? `${money(item.revisedPlan.historicalMedianTarget, market)}–` : ""}${money(item.revisedPlan.historicalTarget, market)}`,
+              item.revisedPlan.historicalDaysToPeak ? `~${item.revisedPlan.historicalDaysToPeak}d to peak` : null,
+              item.revisedPlan.historicalTypicalPullbackPct !== null && item.revisedPlan.historicalTypicalPullbackPct !== undefined
+                ? `dip ${item.revisedPlan.historicalTypicalPullbackPct.toFixed(1)}%`
+                : null,
+              item.revisedPlan.high52w ? `52W ${money(item.revisedPlan.high52w, market)}` : null,
+            ].filter(Boolean).join(" · ")}
+          </Text>
+        )}
         <Text style={styles.cardFoot}>{item.revisedPlan.reasons[0]}</Text>
       </View>}
       <Text style={styles.cardFoot}>{item.remainingQuantity} remaining · {item.progress.daysHeld} held / {item.progress.daysRemaining} left · {item.risk.recommendation.replaceAll("_", " ")}</Text>

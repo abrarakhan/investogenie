@@ -390,13 +390,46 @@ function RevisedPlanPanel({ trade }: { trade: SwingLedgerTrade }) {
         <Metric label={exitNow ? "Old stop · no longer actionable" : "Protect at"} value={exitNow ? "—" : price(plan.protectiveStop)} tone={exitNow ? "muted" : "warn"} />
         <Metric label="Upside left" value={pct(plan.remainingUpsidePct)} tone={(plan.remainingUpsidePct ?? 0) > 0 ? "good" : "muted"} />
       </div>
-      {plan.action === "PROTECT_RECOVERY" && <div className="mt-2">
-        <Metric label={`Past-movement target · ${plan.historicalSampleSize || 0} analogues`} value={price(plan.historicalTarget)} tone={plan.historicalTarget ? "good" : "muted"} />
-      </div>}
+      {plan.action === "PROTECT_RECOVERY" && (
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Metric
+            label={`Past-path target · ${plan.historicalSampleSize || 0} analogues`}
+            value={
+              plan.historicalMedianTarget && plan.historicalTarget && plan.historicalMedianTarget !== plan.historicalTarget
+                ? `${price(plan.historicalMedianTarget)} – ${price(plan.historicalTarget)}`
+                : price(plan.historicalTarget ?? plan.historicalMedianTarget ?? null)
+            }
+            tone={plan.historicalTarget || plan.historicalMedianTarget ? "good" : "muted"}
+          />
+          <Metric
+            label="Est. days to peak"
+            value={plan.historicalDaysToPeak !== null && plan.historicalDaysToPeak !== undefined ? `~${plan.historicalDaysToPeak} sessions` : "—"}
+            tone="muted"
+          />
+          <Metric
+            label="Typical pullback"
+            value={
+              plan.historicalTypicalPullbackPct !== null && plan.historicalTypicalPullbackPct !== undefined
+                ? `${plan.historicalTypicalPullbackPct.toFixed(1)}%${plan.historicalTypicalPullbackPrice ? ` (${price(plan.historicalTypicalPullbackPrice)})` : ""}`
+                : "—"
+            }
+            tone="warn"
+          />
+          <Metric
+            label="52W high · 6M trend"
+            value={
+              plan.high52w !== null && plan.high52w !== undefined
+                ? `${price(plan.high52w)}${plan.sixMonthReturnPct !== null && plan.sixMonthReturnPct !== undefined ? ` · ${plan.sixMonthReturnPct >= 0 ? "+" : ""}${plan.sixMonthReturnPct.toFixed(0)}%` : ""}`
+                : "—"
+            }
+            tone={(plan.sixMonthReturnPct ?? 0) >= 0 ? "good" : "muted"}
+          />
+        </div>
+      )}
       <ul className="mt-3 space-y-1 text-xs leading-relaxed text-white/65">
         {plan.reasons.map((reason) => <li key={reason}>• {reason}</li>)}
       </ul>
-      <p className="mt-3 text-[11px] text-white/35">The frozen entry plan remains unchanged. Revised objectives are advisory guidance for the remaining quantity, not guaranteed prices or automatic broker orders.{plan.action === "PROTECT_RECOVERY" && plan.historicalTarget ? ` The past-movement target is the 60th-percentile maximum advance over ${plan.historicalHorizon} sessions among the 20 closest prior momentum-and-volatility paths.` : ""}</p>
+      <p className="mt-3 text-[11px] text-white/35">The frozen entry plan remains unchanged. Revised objectives are advisory guidance for the remaining quantity, not guaranteed prices or automatic broker orders.{plan.action === "PROTECT_RECOVERY" && plan.historicalTarget ? ` Historical path metrics use the ${plan.historicalSampleSize || 20} closest prior momentum-and-volatility windows over ${plan.historicalHorizon} sessions (median to 60th-percentile advance${plan.historicalEndReturnPct !== null && plan.historicalEndReturnPct !== undefined ? `; median window-end return ${plan.historicalEndReturnPct >= 0 ? "+" : ""}${plan.historicalEndReturnPct.toFixed(1)}%` : ""}).` : ""}</p>
     </div>
   );
 }

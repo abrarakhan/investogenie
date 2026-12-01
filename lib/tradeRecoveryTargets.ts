@@ -6,6 +6,13 @@ const execute = promisify(execFile);
 export interface RecoveryTargetResult {
   recoveryTarget: number | null;
   historicalTarget: number | null;
+  historicalMedianTarget: number | null;
+  historicalDaysToPeak: number | null;
+  historicalTypicalPullbackPct: number | null;
+  historicalTypicalPullbackPrice: number | null;
+  historicalEndReturnPct: number | null;
+  high52w: number | null;
+  sixMonthReturnPct: number | null;
   sampleSize: number;
   horizon: number;
 }

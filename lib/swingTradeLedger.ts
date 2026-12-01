@@ -931,6 +931,13 @@ export async function getSwingTradeLedger(userId: string, market: "IN" | "US"): 
       holdingWindowExpired: progress.state === "WINDOW_EXPIRED",
       recoveryTarget: recoveryTargets.get(trade.id)?.recoveryTarget ?? null,
       historicalTarget: recoveryTargets.get(trade.id)?.historicalTarget ?? null,
+      historicalMedianTarget: recoveryTargets.get(trade.id)?.historicalMedianTarget ?? null,
+      historicalDaysToPeak: recoveryTargets.get(trade.id)?.historicalDaysToPeak ?? null,
+      historicalTypicalPullbackPct: recoveryTargets.get(trade.id)?.historicalTypicalPullbackPct ?? null,
+      historicalTypicalPullbackPrice: recoveryTargets.get(trade.id)?.historicalTypicalPullbackPrice ?? null,
+      historicalEndReturnPct: recoveryTargets.get(trade.id)?.historicalEndReturnPct ?? null,
+      high52w: recoveryTargets.get(trade.id)?.high52w ?? null,
+      sixMonthReturnPct: recoveryTargets.get(trade.id)?.sixMonthReturnPct ?? null,
       historicalSampleSize: recoveryTargets.get(trade.id)?.sampleSize ?? 0,
       historicalHorizon: recoveryTargets.get(trade.id)?.horizon ?? 0,
     } };

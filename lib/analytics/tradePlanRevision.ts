@@ -25,6 +25,13 @@ export interface TradePlanRevisionInput {
   externalExitReasons: string[];
   recoveryTarget: number | null;
   historicalTarget: number | null;
+  historicalMedianTarget?: number | null;
+  historicalDaysToPeak?: number | null;
+  historicalTypicalPullbackPct?: number | null;
+  historicalTypicalPullbackPrice?: number | null;
+  historicalEndReturnPct?: number | null;
+  high52w?: number | null;
+  sixMonthReturnPct?: number | null;
   historicalSampleSize: number;
   historicalHorizon: number;
 }
@@ -34,6 +41,13 @@ export interface TradePlanRevision {
   label: string;
   revisedTarget: number | null;
   historicalTarget: number | null;
+  historicalMedianTarget?: number | null;
+  historicalDaysToPeak?: number | null;
+  historicalTypicalPullbackPct?: number | null;
+  historicalTypicalPullbackPrice?: number | null;
+  historicalEndReturnPct?: number | null;
+  high52w?: number | null;
+  sixMonthReturnPct?: number | null;
   historicalSampleSize: number;
   historicalHorizon: number;
   protectiveStop: number | null;
@@ -108,6 +122,13 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
       label: aboveEntry ? "Held beyond the original plan" : "Recovery objectives",
       revisedTarget: input.recoveryTarget,
       historicalTarget: input.historicalTarget,
+      historicalMedianTarget: input.historicalMedianTarget ?? null,
+      historicalDaysToPeak: input.historicalDaysToPeak ?? null,
+      historicalTypicalPullbackPct: input.historicalTypicalPullbackPct ?? null,
+      historicalTypicalPullbackPrice: input.historicalTypicalPullbackPrice ?? null,
+      historicalEndReturnPct: input.historicalEndReturnPct ?? null,
+      high52w: input.high52w ?? null,
+      sixMonthReturnPct: input.sixMonthReturnPct ?? null,
       historicalSampleSize: input.historicalSampleSize,
       historicalHorizon: input.historicalHorizon,
       protectiveStop,

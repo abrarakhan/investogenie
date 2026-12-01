@@ -488,8 +488,18 @@ def revise_plan(payload: dict[str, Any], assessment: dict[str, Any]) -> dict[str
     breached=extreme is not None and (float(extreme)>=float(payload["originalStop"]) if short else float(extreme)<=float(payload["originalStop"]))
     def response(action,label,target=None,reasons=None):
         remaining=None if target is None or current is None else (((float(current)/target)-1)*100 if short else ((target/float(current))-1)*100)
-        return {"action":action,"label":label,"revisedTarget":target,"historicalTarget":payload.get("historicalTarget") if action=="PROTECT_RECOVERY" else None,
-                "historicalSampleSize":payload.get("historicalSampleSize",0) if action=="PROTECT_RECOVERY" else 0,"historicalHorizon":payload.get("historicalHorizon",0) if action=="PROTECT_RECOVERY" else 0,
+        is_rec=action=="PROTECT_RECOVERY"
+        return {"action":action,"label":label,"revisedTarget":target,
+                "historicalTarget":payload.get("historicalTarget") if is_rec else None,
+                "historicalMedianTarget":payload.get("historicalMedianTarget") if is_rec else None,
+                "historicalDaysToPeak":payload.get("historicalDaysToPeak") if is_rec else None,
+                "historicalTypicalPullbackPct":payload.get("historicalTypicalPullbackPct") if is_rec else None,
+                "historicalTypicalPullbackPrice":payload.get("historicalTypicalPullbackPrice") if is_rec else None,
+                "historicalEndReturnPct":payload.get("historicalEndReturnPct") if is_rec else None,
+                "high52w":payload.get("high52w") if is_rec else None,
+                "sixMonthReturnPct":payload.get("sixMonthReturnPct") if is_rec else None,
+                "historicalSampleSize":payload.get("historicalSampleSize",0) if is_rec else 0,
+                "historicalHorizon":payload.get("historicalHorizon",0) if is_rec else 0,
                 "protectiveStop":None if action=="UNAVAILABLE" else stop,"remainingUpsidePct":remaining,"originalPlanBreached":breached,"atUpperCircuit":False,"reasons":reasons or []}
     if payload["status"]=="CLOSED" or current is None or current<=0 or payload["remainingQuantity"]<=0:return response("UNAVAILABLE","No open position",reasons=["A revised plan is shown only for an open position with a current quote."])
     stopped=float(current)>=stop if short else float(current)<=stop

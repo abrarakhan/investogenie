@@ -19,6 +19,14 @@ class RecoveryTargetTests(unittest.TestCase):
         result = recovery_targets(history(), 120, 4, 0.8, 1.1, 10)
         self.assertEqual(result["recoveryTarget"], 124.0)
         self.assertGreater(result["historicalTarget"], 120)
+        self.assertGreater(result["historicalMedianTarget"], 120)
+        self.assertLessEqual(result["historicalMedianTarget"], result["historicalTarget"])
+        self.assertGreaterEqual(result["historicalDaysToPeak"], 1)
+        self.assertLessEqual(result["historicalDaysToPeak"], 10)
+        self.assertLessEqual(result["historicalTypicalPullbackPct"], 0)
+        self.assertLessEqual(result["historicalTypicalPullbackPrice"], 120)
+        self.assertIsNotNone(result["high52w"])
+        self.assertIsNotNone(result["sixMonthReturnPct"])
         self.assertEqual(result["sampleSize"], 20)
 
     def test_fails_closed_without_price_or_atr(self):
