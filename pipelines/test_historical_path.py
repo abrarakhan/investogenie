@@ -1,24 +1,33 @@
 import unittest
 
-from strategy_math.historical_path import compute_historical_path
+from india_quotes_sync import latest_quotes_guard_sql
+from strategy_math.historical_path import (
+    compute_historical_path,
+    enrich_assets_with_historical_path,
+    filter_bars_before_cutoff,
+)
 
 
-def _bars(n: int = 180):
+def _bars(n: int = 240, start_price: float = 100.0):
     out = []
-    p = 100.0
+    p = start_price
     for i in range(n):
         chg = [0.008, -0.003, 0.005, -0.002, 0.010][i % 5]
         c = p * (1.0 + chg)
-        out.append((f"2026-01-{(i % 28) + 1:02d}", p, max(p, c) * 1.015, min(p, c) * 0.99, c))
+        month = (i // 28) + 1
+        day = (i % 28) + 1
+        out.append((f"2026-{month:02d}-{day:02d}", p, max(p, c) * 1.015, min(p, c) * 0.99, c))
         p = c
     return out
 
 
 class HistoricalPathTests(unittest.TestCase):
     def test_computes_targets_days_to_peak_pullback_and_52w_headroom(self):
-        res = compute_historical_path(_bars(), current_price=140.0, current_atr=4.0, move_1d=2.5, move_2d=4.0, horizon=10)
+        bars = _bars(240)
+        cur_p = bars[-1][4] * 1.01
+        res = compute_historical_path(bars, current_price=cur_p, current_atr=4.0, move_1d=2.5, move_2d=4.0, horizon=10)
         self.assertEqual(res["sampleSize"], 20)
-        self.assertGreater(res["medianTarget"], 140.0)
+        self.assertGreater(res["medianTarget"], cur_p)
         self.assertGreaterEqual(res["target60"], res["medianTarget"])
         self.assertGreaterEqual(res["daysToPeak"], 1.0)
         self.assertLessEqual(res["daysToPeak"], 10.0)
@@ -27,12 +36,46 @@ class HistoricalPathTests(unittest.TestCase):
         self.assertIsNotNone(res["headroom52wPct"])
         self.assertIsNotNone(res["sixMonthReturnPct"])
 
-    def test_fails_closed_with_too_few_analogues_but_keeps_52w_high(self):
-        res = compute_historical_path(_bars(25), current_price=110.0, current_atr=3.0, move_1d=1.0, move_2d=2.0, horizon=10)
+    def test_fails_closed_below_sample_size_threshold_but_keeps_52w_high(self):
+        bars = _bars(60)
+        cur_p = bars[-1][4]
+        res = compute_historical_path(bars, current_price=cur_p, current_atr=3.0, move_1d=1.0, move_2d=2.0, horizon=10)
+        self.assertLess(res["sampleSize"], 12)
         self.assertIsNone(res["medianTarget"])
         self.assertIsNone(res["target60"])
         self.assertIsNone(res["daysToPeak"])
         self.assertIsNotNone(res["high52w"])
+
+    def test_filter_bars_before_cutoff_prevents_mixed_date_lookahead(self):
+        bars = [
+            ("2026-11-25", 100.0, 102.0, 99.0, 101.0),
+            ("2026-11-26", 101.0, 105.0, 100.0, 104.0),
+            ("2026-11-27", 104.0, 120.0, 103.0, 118.0),
+        ]
+        filtered = filter_bars_before_cutoff(bars, "2026-11-27")
+        self.assertEqual([b[0] for b in filtered], ["2026-11-25", "2026-11-26"])
+
+    def test_enrich_assets_handles_missing_cutoffs_without_raising(self):
+        self.assertEqual(enrich_assets_with_historical_path(None, [{"assetId": "a1", "currentPrice": 100.0}]), {})
+
+    def test_split_discontinuity_is_normalized_for_52w_high_and_6m_return(self):
+        # Simulate a 2:1 raw split halfway through history (200 -> 100)
+        bars = []
+        for i in range(60):
+            p = 200.0 if i < 30 else 100.0
+            bars.append((f"2026-0{(i // 28) + 1}-{(i % 28) + 1:02d}", p, p * 1.02, p * 0.98, p))
+        res = compute_historical_path(bars, current_price=102.0, current_atr=2.0, move_1d=2.0, move_2d=2.0, horizon=5)
+        # Without split normalization, high52w would be ~204; normalized it must be ~102
+        self.assertLess(res["high52w"], 110.0)
+        self.assertGreater(res["sixMonthReturnPct"], -5.0)
+
+    def test_post_close_quote_guard_sql_protects_bhavcopy_and_breeze_correctly(self):
+        intraday_sql = latest_quotes_guard_sql(post_close=False)
+        self.assertIn("BREEZE_LIVE", intraday_sql)
+        post_close_sql = latest_quotes_guard_sql(post_close=True)
+        self.assertIn("BHAVCOPY", post_close_sql)
+        self.assertIn("EOD", post_close_sql)
+        self.assertNotIn("BREEZE_LIVE", post_close_sql)
 
 
 if __name__ == "__main__":

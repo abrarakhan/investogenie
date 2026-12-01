@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, marketHolidayDates, refreshMarketHolidays } from "../lib/market-calendar.mjs";
+import { getIndiaPostCloseQuoteDate } from "../lib/postCloseQuoteWindow.mjs";
 import { startEodScheduler } from "./eod-scheduler.mjs";
 import { startMlSnapshotScheduler } from "./ml-snapshot-scheduler.mjs";
 import { runForwardTestStage } from "./forward-test-scheduler.mjs";
@@ -631,29 +632,35 @@ async function runQuoteRefreshRequest(trigger) {
 
 let lastIndiaPostCloseQuoteDate = null;
 
-function isIndiaPostCloseQuoteWindow(now = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(now);
-  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  const istDate = `${byType.year}-${byType.month}-${byType.day}`;
-  if (!isTradingDay("IN", istDate) || lastIndiaPostCloseQuoteDate === istDate) return null;
-  const mins = Number(byType.hour) * 60 + Number(byType.minute);
-  // Run once per India trading day at 15:45-16:10 IST after NSE publishes finalized VWAP closes
-  return mins >= 15 * 60 + 45 && mins <= 16 * 60 + 10 ? istDate : null;
+function runTradeRecovery(market, mode, trigger) {
+  if (!python || !existsSync(tradeRecoveryPipeline) || shuttingDown) return Promise.resolve({ ran: false });
+  if (tradeRecoveryChildren.has(market)) {
+    console.log(`[trade-recovery] skipping ${market} ${mode} (${trigger}); prior run still active`);
+    return Promise.resolve({ ran: false });
+  }
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(python, [tradeRecoveryPipeline, "--market", market, "--mode", mode], {
+      cwd: root, env: process.env, stdio: "inherit",
+    });
+    tradeRecoveryChildren.set(market, child);
+    child.once("error", (error) => {
+      tradeRecoveryChildren.delete(market);
+      rejectRun(error);
+    });
+    child.once("close", (code, signal) => {
+      tradeRecoveryChildren.delete(market);
+      if (code === 0 && !signal) resolveRun({ ran: true });
+      else if (shuttingDown) resolveRun({ ran: false });
+      else rejectRun(new Error(`trade recovery ${market} ${mode} (${trigger}) exited ${signal ?? code}`));
+    });
+  });
 }
 
 function runIndiaLiveQuoteSync(trigger, { postClose = false } = {}) {
   if (!python) return Promise.reject(new Error("no Python executable found"));
   if (indiaLiveQuoteChild) {
     console.log(`[india-live-quotes] skipping ${trigger}; prior NSE/BSE sync still running`);
-    return Promise.resolve();
+    return Promise.resolve({ ran: false });
   }
 
   const args = [
@@ -680,7 +687,7 @@ function runIndiaLiveQuoteSync(trigger, { postClose = false } = {}) {
       indiaLiveQuoteChild = null;
       if (signal) rejectRun(new Error(`India live quote refresh stopped by ${signal}`));
       else if (code !== 0) rejectRun(new Error(`India live quote refresh failed with exit code ${code}`));
-      else resolveRun();
+      else resolveRun({ ran: true });
     });
   });
 }
@@ -722,7 +729,9 @@ async function runMarketHoursQuoteRefresh(trigger) {
     return;
   }
   const indiaOpen = isIndiaMarketOpen();
-  const indiaPostCloseDate = !indiaOpen ? isIndiaPostCloseQuoteWindow() : null;
+  const indiaPostCloseDate = !indiaOpen
+    ? getIndiaPostCloseQuoteDate(new Date(), lastIndiaPostCloseQuoteDate, isTradingDay)
+    : null;
   const usOpen = !usQuoteDisabled && isUsMarketOpen();
   if (!indiaOpen && !indiaPostCloseDate && !usOpen) {
     console.log(`[market-hours-quotes] skipping ${trigger}; India and US markets are closed`);
@@ -747,13 +756,12 @@ async function runMarketHoursQuoteRefresh(trigger) {
       }
       await runIndiaLiveQuoteSync(trigger);
     } else if (indiaPostCloseDate) {
-      lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
-      await runIndiaLiveQuoteSync("post-close", { postClose: true });
-      if (python && existsSync(tradeRecoveryPipeline)) {
-        const recChild = spawn(python, [tradeRecoveryPipeline, "--market", "IN", "--mode", "EOD"], {
-          cwd: root, env: process.env, stdio: "inherit", timeout: 25_000,
-        });
-        recChild.once("error", (err) => console.error(`[trade-recovery] post-close IN EOD failed: ${err.message}`));
+      const syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
+      if (syncResult?.ran) {
+        lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
+        await runTradeRecovery("IN", "EOD", "post-close").catch((err) =>
+          console.error(`[trade-recovery] post-close IN EOD failed: ${err.message}`),
+        );
       }
     } else {
       await runQuoteRefreshRequest(trigger);
@@ -932,16 +940,10 @@ function scheduleTradeRecovery() {
   tradeRecoveryTimer = setInterval(() => {
     if (shuttingDown) return;
     for (const market of ["IN", "US"]) {
-      if (!isMarketOpenNow(market) || tradeRecoveryChildren.has(market)) continue;
-      const child = spawn(python, [tradeRecoveryPipeline, "--market", market, "--mode", "LIVE"], {
-        cwd: root, env: process.env, stdio: "inherit", timeout: 25_000,
-      });
-      tradeRecoveryChildren.set(market, child);
-      child.once("error", (error) => console.error(`[trade-recovery] ${market}: ${error.message}`));
-      child.once("close", (code, signal) => {
-        tradeRecoveryChildren.delete(market);
-        if (code !== 0 && !shuttingDown) console.error(`[trade-recovery] ${market} exited: ${signal ?? code}`);
-      });
+      if (!isMarketOpenNow(market)) continue;
+      runTradeRecovery(market, "LIVE", "recurring").catch((error) =>
+        console.error(`[trade-recovery] ${market}: ${error.message}`),
+      );
     }
   }, 5 * 60 * 1000);
 }

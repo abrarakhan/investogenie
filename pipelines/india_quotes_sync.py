@@ -210,23 +210,31 @@ def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date) -
     return {}
 
 
-def upsert_market_data(conn, rows: list[tuple], post_close: bool = False) -> int:
-    if not rows:
-        return 0
-    quote_guard_sql = (
-        """
+def latest_quotes_guard_sql(post_close: bool = False) -> str:
+    """SQL WHERE guard for latest_quotes upserts.
+
+    - Intraday (post_close=False): never overwrites same-day BREEZE_LIVE quotes.
+    - Post-close (post_close=True): may refresh over BREEZE_LIVE, but never overwrites
+      finalized BHAVCOPY or EOD quotes.
+    """
+    if post_close:
+        return """
             where coalesce(public.latest_quotes.source, '') not like '%BHAVCOPY%'
               and coalesce(public.latest_quotes.source, '') not like '%EOD%'
         """
-        if post_close
-        else """
+    return """
             where not (
               public.latest_quotes.source='BREEZE_LIVE'
               and public.latest_quotes.as_of::date=(now() at time zone 'Asia/Kolkata')::date
               and excluded.source<>'BREEZE_LIVE'
             )
-        """
-    )
+    """
+
+
+def upsert_market_data(conn, rows: list[tuple], post_close: bool = False) -> int:
+    if not rows:
+        return 0
+    quote_guard_sql = latest_quotes_guard_sql(post_close)
     with conn.cursor() as cur:
         execute_values(
             cur,
