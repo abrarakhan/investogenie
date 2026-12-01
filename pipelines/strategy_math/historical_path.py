@@ -11,7 +11,10 @@ Computes stock-specific analogue metrics strictly from completed prior daily bar
 from __future__ import annotations
 
 import math
+import sys
 from typing import Any
+
+UNEXPLAINED_SPLIT_DROPS_COUNT = 0
 
 
 def _true_range(bar: tuple[str, float, float, float, float], previous_close: float) -> float:
@@ -37,28 +40,25 @@ def _round_to_tick(value: float, tick: float) -> float:
 def _normalize_split_bars(
     bars: list[tuple[str, float, float, float, float]],
     price_scale: float = 1.0,
-) -> list[tuple[str, float, float, float, float]]:
+) -> tuple[list[tuple[str, float, float, float, float]], list[tuple[str, float]]]:
     """Align historical bars to the live quote's unadjusted price scale.
 
-    - When `price_scale != 1.0` (derived from the latest completed bar's
-      `daily_ohlcv.unadjusted_close / close` on an already-adjusted series like US Yahoo EOD),
-      uniformly shifts all adjusted bars onto the latest bar's unadjusted quote scale.
-    - When `price_scale == 1.0` (raw NSE Bhavcopy bars or legacy rows without `unadjusted_close`),
-      only rescales downward split discontinuities (`ratio <= 0.55`, e.g. 2:1 / 5:1 / 10:1 splits)
-      so genuine upward gaps are never misread as splits. Small raw bonuses (e.g. 5:4) await an
-      explicit corporate-actions table rather than risking false positives on 15-20% circuit days.
+    Returns (normalized_bars, heuristic_jumps) where `heuristic_jumps` lists any
+    unexplained downward split discontinuities (`ratio <= 0.55`) caught by the
+    fallback price heuristic (indicating a possible missing corporate_actions row).
     """
     if not bars:
-        return []
+        return [], []
     if price_scale != 1.0 and price_scale > 0 and math.isfinite(price_scale):
         return [
             (dt, o * price_scale, h * price_scale, l * price_scale, c * price_scale)
             for dt, o, h, l, c in bars
-        ]
+        ], []
     if len(bars) < 2:
-        return list(bars)
+        return list(bars), []
     out = list(bars)
     cum_factor = 1.0
+    jumps: list[tuple[str, float]] = []
     # Walk backwards from most recent bar using unmutated `bars` so ratios are never double-counted
     for i in range(len(bars) - 1, 0, -1):
         prev_c = bars[i - 1][4]
@@ -67,10 +67,11 @@ def _normalize_split_bars(
             ratio = curr_o / prev_c
             if ratio <= 0.55:
                 cum_factor *= ratio
+                jumps.append((str(bars[i][0])[:10], round(ratio, 4)))
         if cum_factor != 1.0:
             dt, o, h, l, c = bars[i - 1]
             out[i - 1] = (dt, o * cum_factor, h * cum_factor, l * cum_factor, c * cum_factor)
-    return out
+    return out, jumps
 
 
 def filter_bars_before_cutoff(
@@ -189,10 +190,12 @@ def compute_historical_path(
     tick: float = 0.05,
     direction: str = "LONG",
     price_scale: float = 1.0,
-    actions: list[tuple[str, float]] | None = None,
+    actions: list[tuple] | None = None,
     as_of: str | None = None,
+    asset_label: str | None = None,
 ) -> dict[str, Any]:
     """Return stock-specific historical path profile from completed daily bars."""
+    global UNEXPLAINED_SPLIT_DROPS_COUNT
     horizon = max(2, min(int(horizon), 20))
     short = direction == "SHORT"
     empty = {
@@ -218,7 +221,15 @@ def compute_historical_path(
     if actions_ambiguous:
         return {**empty, "withheldReason": "corporate_action_ambiguous"}
 
-    norm_bars = _normalize_split_bars(bars, price_scale=price_scale)
+    norm_bars, heuristic_jumps = _normalize_split_bars(bars, price_scale=price_scale)
+    if heuristic_jumps:
+        UNEXPLAINED_SPLIT_DROPS_COUNT += len(heuristic_jumps)
+        tag = asset_label or "unknown"
+        print(
+            f"[historical-path] unexplained_split_drop count={UNEXPLAINED_SPLIT_DROPS_COUNT} "
+            f"asset={tag} jumps={heuristic_jumps} (no matching corporate_actions row)",
+            file=sys.stderr,
+        )
     last_bar_rescaled = orig_last_close > 0 and abs((norm_bars[-1][4] / orig_last_close) - 1.0) > 1e-6
 
     # Recompute 1D/2D returns from adjusted bars when omitted or when the last bar was rescaled
@@ -430,5 +441,6 @@ def enrich_assets_with_historical_path(
             price_scale=price_scale,
             actions=actions_by_asset.get(aid),
             as_of=str(item_cutoff)[:10],
+            asset_label=str(item.get("ticker") or aid[:8]),
         )
     return out

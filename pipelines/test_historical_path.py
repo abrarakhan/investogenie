@@ -69,6 +69,26 @@ class HistoricalPathTests(unittest.TestCase):
         self.assertLess(res["high52w"], 110.0)
         self.assertGreater(res["sixMonthReturnPct"], -5.0)
 
+    def test_unexplained_split_drop_increments_counter_only_when_missing_from_actions(self):
+        import strategy_math.historical_path as hp
+        bars = []
+        for i in range(60):
+            p = 200.0 if i < 30 else 100.0
+            bars.append((f"2026-0{(i // 28) + 1}-{(i % 28) + 1:02d}", p, p * 1.02, p * 0.98, p))
+        before = hp.UNEXPLAINED_SPLIT_DROPS_COUNT
+        # With matching corporate action -> heuristic does NOT fire
+        hp.compute_historical_path(
+            bars, current_price=102.0, current_atr=2.0, move_1d=2.0, move_2d=2.0,
+            horizon=5, actions=[(bars[30][0], 2.0, "UNADJUSTED")], asset_label="KNOWN_SPLIT",
+        )
+        self.assertEqual(hp.UNEXPLAINED_SPLIT_DROPS_COUNT, before)
+        # Without corporate action -> heuristic fires and increments counter
+        hp.compute_historical_path(
+            bars, current_price=102.0, current_atr=2.0, move_1d=2.0, move_2d=2.0,
+            horizon=5, actions=None, asset_label="MISSING_SPLIT",
+        )
+        self.assertEqual(hp.UNEXPLAINED_SPLIT_DROPS_COUNT, before + 1)
+
     def test_adjusted_bars_rescaled_exactly_with_unadjusted_close_factor(self):
         # Simulate adjusted US bars (e.g. 5:4 dividend/bonus factor = 1.25) vs live unadjusted quote 125
         bars = []
