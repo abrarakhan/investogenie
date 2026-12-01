@@ -629,7 +629,27 @@ async function runQuoteRefreshRequest(trigger) {
   return body;
 }
 
-function runIndiaLiveQuoteSync(trigger) {
+let lastIndiaPostCloseQuoteDate = null;
+
+function isIndiaPostCloseQuoteWindow(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const istDate = `${byType.year}-${byType.month}-${byType.day}`;
+  if (!isTradingDay("IN", istDate) || lastIndiaPostCloseQuoteDate === istDate) return null;
+  const mins = Number(byType.hour) * 60 + Number(byType.minute);
+  // Run once per India trading day at 15:45-16:10 IST after NSE publishes finalized VWAP closes
+  return mins >= 15 * 60 + 45 && mins <= 16 * 60 + 10 ? istDate : null;
+}
+
+function runIndiaLiveQuoteSync(trigger, { postClose = false } = {}) {
   if (!python) return Promise.reject(new Error("no Python executable found"));
   if (indiaLiveQuoteChild) {
     console.log(`[india-live-quotes] skipping ${trigger}; prior NSE/BSE sync still running`);
@@ -643,6 +663,7 @@ function runIndiaLiveQuoteSync(trigger) {
     "--sleep", indiaQuoteSleep,
     "--priority-only",
   ];
+  if (postClose) args.push("--post-close");
   if (process.env.INDIA_LIVE_QUOTE_LIMIT) {
     args.push("--limit", process.env.INDIA_LIVE_QUOTE_LIMIT);
   }
@@ -701,8 +722,9 @@ async function runMarketHoursQuoteRefresh(trigger) {
     return;
   }
   const indiaOpen = isIndiaMarketOpen();
+  const indiaPostCloseDate = !indiaOpen ? isIndiaPostCloseQuoteWindow() : null;
   const usOpen = !usQuoteDisabled && isUsMarketOpen();
-  if (!indiaOpen && !usOpen) {
+  if (!indiaOpen && !indiaPostCloseDate && !usOpen) {
     console.log(`[market-hours-quotes] skipping ${trigger}; India and US markets are closed`);
     return;
   }
@@ -711,7 +733,10 @@ async function runMarketHoursQuoteRefresh(trigger) {
     return marketHoursQuoteRefreshPromise;
   }
 
-  const openMarkets = [indiaOpen ? "NSE/BSE" : null, usOpen ? "US" : null].filter(Boolean).join(" + ");
+  const openMarkets = [
+    indiaOpen ? "NSE/BSE" : indiaPostCloseDate ? "NSE/BSE post-close" : null,
+    usOpen ? "US" : null,
+  ].filter(Boolean).join(" + ");
   marketHoursQuoteRefreshPromise = (async () => {
     console.log(`[market-hours-quotes] starting ${trigger} ${openMarkets} quote refresh`);
     if (indiaOpen) {
@@ -721,6 +746,15 @@ async function runMarketHoursQuoteRefresh(trigger) {
         console.error(`[market-hours-quotes] ${trigger} priority fallback failed: ${error.message}`);
       }
       await runIndiaLiveQuoteSync(trigger);
+    } else if (indiaPostCloseDate) {
+      lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
+      await runIndiaLiveQuoteSync("post-close", { postClose: true });
+      if (python && existsSync(tradeRecoveryPipeline)) {
+        const recChild = spawn(python, [tradeRecoveryPipeline, "--market", "IN", "--mode", "EOD"], {
+          cwd: root, env: process.env, stdio: "inherit", timeout: 25_000,
+        });
+        recChild.once("error", (err) => console.error(`[trade-recovery] post-close IN EOD failed: ${err.message}`));
+      }
     } else {
       await runQuoteRefreshRequest(trigger);
     }

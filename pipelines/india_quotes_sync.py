@@ -47,6 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sleep", type=float, default=0.2)
     parser.add_argument("--retries", type=int, default=2)
     parser.add_argument("--priority-only", action="store_true")
+    parser.add_argument("--post-close", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
 
@@ -209,13 +210,27 @@ def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date) -
     return {}
 
 
-def upsert_market_data(conn, rows: list[tuple]) -> int:
+def upsert_market_data(conn, rows: list[tuple], post_close: bool = False) -> int:
     if not rows:
         return 0
+    quote_guard_sql = (
+        """
+            where coalesce(public.latest_quotes.source, '') not like '%BHAVCOPY%'
+              and coalesce(public.latest_quotes.source, '') not like '%EOD%'
+        """
+        if post_close
+        else """
+            where not (
+              public.latest_quotes.source='BREEZE_LIVE'
+              and public.latest_quotes.as_of::date=(now() at time zone 'Asia/Kolkata')::date
+              and excluded.source<>'BREEZE_LIVE'
+            )
+        """
+    )
     with conn.cursor() as cur:
         execute_values(
             cur,
-            """
+            f"""
             insert into public.latest_quotes
               (asset_id,price,change_pct,currency,as_of,source)
             values %s
@@ -250,11 +265,7 @@ def upsert_market_data(conn, rows: list[tuple]) -> int:
                 else null
               end,
               updated_at=now()
-            where not (
-              public.latest_quotes.source='BREEZE_LIVE'
-              and public.latest_quotes.as_of::date=(now() at time zone 'Asia/Kolkata')::date
-              and excluded.source<>'BREEZE_LIVE'
-            )
+            {quote_guard_sql}
             """,
             [row[:6] for row in rows],
             page_size=500,
@@ -370,16 +381,17 @@ def main() -> None:
             for start in range(0, len(assets), batch_size):
                 batch = assets[start : start + batch_size]
                 resolved = fetch_batch(batch, exchange, max(1, args.retries), today)
+                source_label = "YAHOO_FINANCE_POST_CLOSE" if args.post_close else "YAHOO_FINANCE_LIVE"
                 rows = [
                     (
                         asset_id, quote.price, quote.change_pct, "INR", quote.as_of,
-                        "YAHOO_FINANCE_LIVE", quote.open, quote.high, quote.low, quote.volume,
+                        source_label, quote.open, quote.high, quote.low, quote.volume,
                     )
                     for asset_id, quote in resolved.items()
                 ]
                 resolved_count += len(resolved)
                 if not args.dry_run:
-                    written += upsert_market_data(conn, rows)
+                    written += upsert_market_data(conn, rows, post_close=args.post_close)
                 print(f"  {exchange} batch {start // batch_size + 1}: {resolved_count}/{len(assets)} resolved")
                 if args.sleep > 0:
                     time.sleep(args.sleep)
