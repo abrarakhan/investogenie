@@ -635,6 +635,8 @@ let lastIndiaPostCloseQuoteSyncDate = null;
 let lastIndiaPostCloseRecoveryDate = null;
 let indiaPostCloseRecoveryAttemptsDate = null;
 let indiaPostCloseRecoveryAttempts = 0;
+let indiaPostCloseQuoteSyncAttemptsDate = null;
+let indiaPostCloseQuoteSyncAttempts = 0;
 const runTradeRecovery = createTradeRecoveryRunner({
   spawnFn: spawn,
   python,
@@ -729,6 +731,8 @@ async function runMarketHoursQuoteRefresh(trigger) {
         lastRecoveryDate: lastIndiaPostCloseRecoveryDate,
         recoveryAttemptsDate: indiaPostCloseRecoveryAttemptsDate,
         recoveryAttempts: indiaPostCloseRecoveryAttempts,
+        quoteSyncAttemptsDate: indiaPostCloseQuoteSyncAttemptsDate,
+        quoteSyncAttempts: indiaPostCloseQuoteSyncAttempts,
       })
     : null;
   const usOpen = !usQuoteDisabled && isUsMarketOpen();
@@ -756,8 +760,20 @@ async function runMarketHoursQuoteRefresh(trigger) {
       await runIndiaLiveQuoteSync(trigger);
     } else if (indiaPostClose) {
       if (indiaPostClose.runQuoteSync) {
-        const syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
+        if (indiaPostCloseQuoteSyncAttemptsDate !== indiaPostClose.date) {
+          indiaPostCloseQuoteSyncAttemptsDate = indiaPostClose.date;
+          indiaPostCloseQuoteSyncAttempts = 0;
+        }
+        let syncResult;
+        try {
+          syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
+        } catch (error) {
+          // A failed attempt counts toward the daily cap so a persistently failing sync cannot loop until 16:10.
+          indiaPostCloseQuoteSyncAttempts += 1;
+          throw error;
+        }
         if (syncResult?.ran) {
+          indiaPostCloseQuoteSyncAttempts += 1;
           lastIndiaPostCloseQuoteSyncDate = indiaPostClose.date;
         }
       }

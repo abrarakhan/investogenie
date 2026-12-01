@@ -69,4 +69,14 @@ describe("planIndiaPostCloseStage", () => {
     });
     expect(done).toBeNull();
   });
+
+  it("caps failed quote-sync attempts per day and then stops the whole post-close stage", () => {
+    const base = { now: inside, isTradingDayFn: tradingDay, lastQuoteSyncDate: null, lastRecoveryDate: null,
+      recoveryAttemptsDate: null, recoveryAttempts: 0, quoteSyncAttemptsDate: "2026-12-01" };
+    expect(planIndiaPostCloseStage({ ...base, quoteSyncAttempts: 2 })).toEqual({ date: "2026-12-01", runQuoteSync: true, runRecovery: true });
+    expect(planIndiaPostCloseStage({ ...base, quoteSyncAttempts: 3 })).toBeNull();
+    // A previous day's counter does not carry over.
+    expect(planIndiaPostCloseStage({ ...base, quoteSyncAttemptsDate: "2026-11-30", quoteSyncAttempts: 3 }))
+      .toEqual({ date: "2026-12-01", runQuoteSync: true, runRecovery: true });
+  });
 });
