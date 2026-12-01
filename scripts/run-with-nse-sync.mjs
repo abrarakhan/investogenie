@@ -976,22 +976,25 @@ function stopSectorThrust(signal) {
 
 function runCorporateActionsSync(date) {
   return new Promise((resolveRun, rejectRun) => {
+    let killTimer = null;
     const child = spawn(python, [corporateActionsPipeline], { cwd: root, env: process.env, stdio: "inherit" });
     corporateActionsChild = child;
     const killer = setTimeout(() => {
       try { child.kill("SIGTERM"); } catch {}
-      setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5_000);
+      killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5_000);
     }, corporateActionsTimeoutMs);
     child.once("error", (error) => {
       clearTimeout(killer);
+      if (killTimer) clearTimeout(killTimer);
       corporateActionsChild = null;
       rejectRun(error);
     });
     child.once("close", (code, signal) => {
       clearTimeout(killer);
+      if (killTimer) clearTimeout(killTimer);
       corporateActionsChild = null;
-      if (code === 0 && !signal) resolveRun();
-      else if (shuttingDown) resolveRun();
+      if (code === 0 && !signal) resolveRun({ ran: true });
+      else if (shuttingDown) resolveRun({ ran: false });
       else rejectRun(new Error(`corporate actions sync (${date}) exited ${signal ?? code}`));
     });
   });
@@ -1016,8 +1019,8 @@ function scheduleCorporateActionsSync() {
     }
     corporateActionsAttempts += 1;
     runCorporateActionsSync(date)
-      .then(() => {
-        lastCorporateActionsDate = date;
+      .then((res) => {
+        if (res?.ran) lastCorporateActionsDate = date;
       })
       .catch((error) => console.error(`[corporate-actions] ${error.message}`));
   }, 5 * 60 * 1000);

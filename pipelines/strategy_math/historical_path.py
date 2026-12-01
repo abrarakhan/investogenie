@@ -209,6 +209,7 @@ def compute_historical_path(
     if current_price <= 0 or not bars:
         return empty
 
+    orig_last_close = bars[-1][4]
     # Known splits/bonuses first (exact, evidence-checked); the price-jump heuristic below only
     # catches what is left, e.g. a large split missing from the corporate-actions table.
     bars, actions_ambiguous = apply_corporate_actions(bars, actions, current_price=current_price, as_of=as_of)
@@ -216,6 +217,16 @@ def compute_historical_path(
         return {**empty, "withheldReason": "corporate_action_ambiguous"}
 
     norm_bars = _normalize_split_bars(bars, price_scale=price_scale)
+    last_bar_rescaled = orig_last_close > 0 and abs((norm_bars[-1][4] / orig_last_close) - 1.0) > 1e-6
+
+    # Recompute 1D/2D returns from adjusted bars when omitted or when the last bar was rescaled
+    # (e.g., an ex-split date today) so analogue matching never sees a phantom -50% split drop.
+    eff_move_1d = move_1d
+    eff_move_2d = move_2d
+    if (eff_move_1d is None or last_bar_rescaled) and norm_bars[-1][4] > 0:
+        eff_move_1d = ((current_price / norm_bars[-1][4]) - 1.0) * 100.0
+    if (eff_move_2d is None or last_bar_rescaled) and len(norm_bars) >= 2 and norm_bars[-2][4] > 0:
+        eff_move_2d = ((current_price / norm_bars[-2][4]) - 1.0) * 100.0
 
     # Guard against live quote vs adjusted-bar scale mismatch (e.g. >40% single-day unadjusted split gap)
     last_bar_close = norm_bars[-1][4]
@@ -270,8 +281,8 @@ def compute_historical_path(
         ret_1d = ((close / prior) - 1.0) * 100.0
         ret_2d = ((close / prior2) - 1.0) * 100.0
         score = (
-            abs(ret_1d - (move_1d or 0.0)) / 2.0
-            + abs(ret_2d - (move_2d or 0.0)) / 3.0
+            abs(ret_1d - (eff_move_1d or 0.0)) / 2.0
+            + abs(ret_2d - (eff_move_2d or 0.0)) / 3.0
             + abs(atr_pct - current_atr_pct) / max(current_atr_pct, 0.005)
         )
         fwd = norm_bars[index + 1 : index + horizon + 1]
@@ -403,14 +414,8 @@ def enrich_assets_with_historical_path(
         if price <= 0 or not bars:
             continue
         price_scale = unadj_by_asset_date.get((aid, bars[-1][0]), 1.0)
-        prior = bars[-1][4] * price_scale if len(bars) >= 1 else None
-        prior2 = bars[-2][4] * price_scale if len(bars) >= 2 else None
         move_1d = item.get("move1dPct")
-        if move_1d is None and prior and prior > 0:
-            move_1d = ((price / prior) - 1.0) * 100.0
         move_2d = item.get("move2dPct")
-        if move_2d is None and prior2 and prior2 > 0:
-            move_2d = ((price / prior2) - 1.0) * 100.0
         out[aid] = compute_historical_path(
             bars=bars,
             current_price=price,

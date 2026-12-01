@@ -143,5 +143,27 @@ class SplitRowsTests(unittest.TestCase):
         self.assertEqual([r[2] for r in rows], [round(4 / 3, 6), 0.1])
 
 
+    def test_ex_date_today_recomputes_move_1d_after_split_adjustment(self):
+        # 200-bar flat series at 200.0; 2:1 split happens today (live price 101.0 = +1% adjusted, NOT -49.5% raw)
+        bars = [
+            (f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", 200.0, 204.0, 198.0, 200.0)
+            for i in range(180)
+        ]
+        # Pass a phantom raw move_1d=-49.5; compute_historical_path should recompute from rescaled bars
+        res = compute_historical_path(
+            bars,
+            current_price=101.0,
+            current_atr=2.0,
+            move_1d=-49.5,
+            move_2d=-49.5,
+            horizon=5,
+            actions=[("2026-12-01", 2.0)],
+            as_of="2026-12-01",
+        )
+        self.assertNotIn("withheldReason", res)
+        self.assertAlmostEqual(res["high52w"], 102.0, places=2)
+        self.assertIsNotNone(res["medianTarget"])
+
+
 if __name__ == "__main__":
     unittest.main()
