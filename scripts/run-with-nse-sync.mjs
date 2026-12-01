@@ -647,6 +647,8 @@ const runTradeRecovery = createTradeRecoveryRunner({
   activeChildren: tradeRecoveryChildren,
   isShuttingDown: () => shuttingDown,
   timeoutMs: 180_000,
+  // EOD re-scores every open trade once after close; give it more room than the 5-minute LIVE pass.
+  modeTimeoutMs: { EOD: Number(process.env.TRADE_RECOVERY_EOD_TIMEOUT_MS ?? 300_000) },
   sigkillGraceMs: 5_000,
 });
 

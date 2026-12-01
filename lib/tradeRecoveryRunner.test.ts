@@ -132,4 +132,38 @@ describe("createTradeRecoveryRunner", () => {
       vi.useRealTimers();
     }
   });
+
+  it("uses a per-mode timeout so EOD gets a longer budget than LIVE", async () => {
+    vi.useFakeTimers();
+    try {
+      const liveChild = new FakeChild();
+      const eodChild = new FakeChild();
+      const spawnFn = vi.fn((_py: string, args: string[]) => (args.includes("LIVE") ? liveChild : eodChild));
+      const run = createTradeRecoveryRunner({
+        spawnFn,
+        python: "python3",
+        scriptPath: "pipelines/trade_recovery_monitor.py",
+        cwd: "/tmp",
+        env: {},
+        activeChildren: new Map(),
+        timeoutMs: 100,
+        modeTimeoutMs: { EOD: 1000 },
+        sigkillGraceMs: 10,
+      });
+
+      const live = run("IN", "LIVE", "recurring");
+      const liveAssertion = expect(live).rejects.toThrow(/timed out after 0.1s/);
+      await vi.advanceTimersByTimeAsync(150);
+      await liveAssertion;
+      liveChild.emit("close", null, "SIGTERM");
+
+      const eod = run("IN", "EOD", "post-close");
+      await vi.advanceTimersByTimeAsync(500); // past the LIVE budget, inside the EOD budget
+      expect(eodChild.signals).toEqual([]);
+      eodChild.emit("close", 0, null);
+      await expect(eod).resolves.toEqual({ ran: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
