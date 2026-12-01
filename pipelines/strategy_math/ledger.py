@@ -488,18 +488,18 @@ def revise_plan(payload: dict[str, Any], assessment: dict[str, Any]) -> dict[str
     breached=extreme is not None and (float(extreme)>=float(payload["originalStop"]) if short else float(extreme)<=float(payload["originalStop"]))
     def response(action,label,target=None,reasons=None):
         remaining=None if target is None or current is None else (((float(current)/target)-1)*100 if short else ((target/float(current))-1)*100)
-        is_rec=action=="PROTECT_RECOVERY"
+        has_hist=action!="UNAVAILABLE"
         return {"action":action,"label":label,"revisedTarget":target,
-                "historicalTarget":payload.get("historicalTarget") if is_rec else None,
-                "historicalMedianTarget":payload.get("historicalMedianTarget") if is_rec else None,
-                "historicalDaysToPeak":payload.get("historicalDaysToPeak") if is_rec else None,
-                "historicalTypicalPullbackPct":payload.get("historicalTypicalPullbackPct") if is_rec else None,
-                "historicalTypicalPullbackPrice":payload.get("historicalTypicalPullbackPrice") if is_rec else None,
-                "historicalEndReturnPct":payload.get("historicalEndReturnPct") if is_rec else None,
-                "high52w":payload.get("high52w") if is_rec else None,
-                "sixMonthReturnPct":payload.get("sixMonthReturnPct") if is_rec else None,
-                "historicalSampleSize":payload.get("historicalSampleSize",0) if is_rec else 0,
-                "historicalHorizon":payload.get("historicalHorizon",0) if is_rec else 0,
+                "historicalTarget":payload.get("historicalTarget") if has_hist else None,
+                "historicalMedianTarget":payload.get("historicalMedianTarget") if has_hist else None,
+                "historicalDaysToPeak":payload.get("historicalDaysToPeak") if has_hist else None,
+                "historicalTypicalPullbackPct":payload.get("historicalTypicalPullbackPct") if has_hist else None,
+                "historicalTypicalPullbackPrice":payload.get("historicalTypicalPullbackPrice") if has_hist else None,
+                "historicalEndReturnPct":payload.get("historicalEndReturnPct") if has_hist else None,
+                "high52w":payload.get("high52w") if has_hist else None,
+                "sixMonthReturnPct":payload.get("sixMonthReturnPct") if has_hist else None,
+                "historicalSampleSize":payload.get("historicalSampleSize",0) if has_hist else 0,
+                "historicalHorizon":payload.get("historicalHorizon",0) if has_hist else 0,
                 "protectiveStop":None if action=="UNAVAILABLE" else stop,"remainingUpsidePct":remaining,"originalPlanBreached":breached,"atUpperCircuit":False,"reasons":reasons or []}
     if payload["status"]=="CLOSED" or current is None or current<=0 or payload["remainingQuantity"]<=0:return response("UNAVAILABLE","No open position",reasons=["A revised plan is shown only for an open position with a current quote."])
     stopped=float(current)>=stop if short else float(current)<=stop

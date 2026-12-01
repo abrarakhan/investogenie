@@ -85,10 +85,23 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
     };
   }
 
+  const historicalFields = {
+    historicalTarget: input.historicalTarget,
+    historicalMedianTarget: input.historicalMedianTarget ?? null,
+    historicalDaysToPeak: input.historicalDaysToPeak ?? null,
+    historicalTypicalPullbackPct: input.historicalTypicalPullbackPct ?? null,
+    historicalTypicalPullbackPrice: input.historicalTypicalPullbackPrice ?? null,
+    historicalEndReturnPct: input.historicalEndReturnPct ?? null,
+    high52w: input.high52w ?? null,
+    sixMonthReturnPct: input.sixMonthReturnPct ?? null,
+    historicalSampleSize: input.historicalSampleSize,
+    historicalHorizon: input.historicalHorizon,
+  };
+
   if (current! <= protectiveStop) {
     return {
       action: "EXIT", label: "Exit condition active", revisedTarget: null,
-      historicalTarget: null, historicalSampleSize: 0, historicalHorizon: 0,
+      ...historicalFields,
       protectiveStop, remainingUpsidePct: null, originalPlanBreached: true,
       atUpperCircuit, reasons: ["The current quote is at or below the effective protective stop."],
     };
@@ -97,7 +110,7 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
   if (input.externalExitRisk) {
     return {
       action: "EXIT", label: "Exit risk remains active", revisedTarget: null,
-      historicalTarget: null, historicalSampleSize: 0, historicalHorizon: 0,
+      ...historicalFields,
       protectiveStop, remainingUpsidePct: null, originalPlanBreached,
       atUpperCircuit, reasons: input.externalExitReasons.length
         ? input.externalExitReasons
@@ -153,7 +166,7 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
     if (input.soldQuantity > 0) reasons.push("The extension applies only to the remaining runner quantity.");
     return {
       action: "EXTEND_RUNNER", label: "Trail remaining runner", revisedTarget,
-      historicalTarget: null, historicalSampleSize: 0, historicalHorizon: 0,
+      ...historicalFields,
       protectiveStop, remainingUpsidePct: ((revisedTarget / current!) - 1) * 100,
       originalPlanBreached: false, atUpperCircuit, reasons,
     };
@@ -162,7 +175,7 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
   if (targetReached) {
     return {
       action: "PROTECT_PROFIT", label: "Protect achieved profit", revisedTarget: null,
-      historicalTarget: null, historicalSampleSize: 0, historicalHorizon: 0,
+      ...historicalFields,
       protectiveStop, remainingUpsidePct: null, originalPlanBreached: false,
       atUpperCircuit, reasons: [
         "The frozen target has been reached, but current momentum does not support an automatic target extension.",
@@ -174,7 +187,7 @@ export function reviseSwingTradePlan(input: TradePlanRevisionInput): TradePlanRe
   return {
     action: "FOLLOW_ORIGINAL", label: "Original plan remains active",
     revisedTarget: input.originalTarget, protectiveStop,
-    historicalTarget: null, historicalSampleSize: 0, historicalHorizon: 0,
+    ...historicalFields,
     remainingUpsidePct: ((input.originalTarget / current!) - 1) * 100,
     originalPlanBreached: false, atUpperCircuit,
     reasons: ["No stop breach or completed target is detected; continue measuring against the frozen target and effective trail."],
