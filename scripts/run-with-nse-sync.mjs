@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, marketHolidayDates, refreshMarketHolidays } from "../lib/market-calendar.mjs";
 import { getIndiaPostCloseQuoteDate } from "../lib/postCloseQuoteWindow.mjs";
+import { createTradeRecoveryRunner } from "../lib/tradeRecoveryRunner.mjs";
 import { startEodScheduler } from "./eod-scheduler.mjs";
 import { startMlSnapshotScheduler } from "./ml-snapshot-scheduler.mjs";
 import { runForwardTestStage } from "./forward-test-scheduler.mjs";
@@ -631,54 +632,18 @@ async function runQuoteRefreshRequest(trigger) {
 }
 
 let lastIndiaPostCloseQuoteDate = null;
-
-const TRADE_RECOVERY_TIMEOUT_MS = 180_000;
-const TRADE_RECOVERY_SIGKILL_GRACE_MS = 5_000;
-
-function runTradeRecovery(market, mode, trigger) {
-  if (!python || !existsSync(tradeRecoveryPipeline) || shuttingDown) return Promise.resolve({ ran: false });
-  if (tradeRecoveryChildren.has(market)) {
-    console.log(`[trade-recovery] skipping ${market} ${mode} (${trigger}); prior run still active`);
-    return Promise.resolve({ ran: false });
-  }
-  return new Promise((resolveRun, rejectRun) => {
-    let settled = false;
-    let timedOut = false;
-    let killTimer = null;
-    const child = spawn(python, [tradeRecoveryPipeline, "--market", market, "--mode", mode], {
-      cwd: root, env: process.env, stdio: "inherit",
-    });
-    tradeRecoveryChildren.set(market, child);
-    const settle = (err, result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(watchdog);
-      if (err) rejectRun(err);
-      else resolveRun(result);
-    };
-    const watchdog = setTimeout(() => {
-      timedOut = true;
-      try { child.kill("SIGTERM"); } catch {}
-      killTimer = setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch {}
-      }, TRADE_RECOVERY_SIGKILL_GRACE_MS);
-      settle(new Error(`trade recovery ${market} ${mode} (${trigger}) timed out after ${TRADE_RECOVERY_TIMEOUT_MS / 1000}s`));
-    }, TRADE_RECOVERY_TIMEOUT_MS);
-    child.once("error", (error) => {
-      clearTimeout(killTimer);
-      tradeRecoveryChildren.delete(market);
-      settle(error);
-    });
-    child.once("close", (code, signal) => {
-      clearTimeout(killTimer);
-      tradeRecoveryChildren.delete(market);
-      if (timedOut) return;
-      if (code === 0 && !signal) settle(null, { ran: true });
-      else if (shuttingDown) settle(null, { ran: false });
-      else settle(new Error(`trade recovery ${market} ${mode} (${trigger}) exited ${signal ?? code}`));
-    });
-  });
-}
+const runTradeRecovery = createTradeRecoveryRunner({
+  spawnFn: spawn,
+  python,
+  scriptPath: tradeRecoveryPipeline,
+  scriptExists: () => existsSync(tradeRecoveryPipeline),
+  cwd: root,
+  env: process.env,
+  activeChildren: tradeRecoveryChildren,
+  isShuttingDown: () => shuttingDown,
+  timeoutMs: 180_000,
+  sigkillGraceMs: 5_000,
+});
 
 function runIndiaLiveQuoteSync(trigger, { postClose = false } = {}) {
   if (!python) return Promise.reject(new Error("no Python executable found"));
@@ -782,10 +747,10 @@ async function runMarketHoursQuoteRefresh(trigger) {
     } else if (indiaPostCloseDate) {
       const syncResult = await runIndiaLiveQuoteSync("post-close", { postClose: true });
       if (syncResult?.ran) {
-        lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
-        await runTradeRecovery("IN", "EOD", "post-close").catch((err) =>
-          console.error(`[trade-recovery] post-close IN EOD failed: ${err.message}`),
-        );
+        const recResult = await runTradeRecovery("IN", "EOD", "post-close");
+        if (recResult?.ran) {
+          lastIndiaPostCloseQuoteDate = indiaPostCloseDate;
+        }
       }
     } else {
       await runQuoteRefreshRequest(trigger);

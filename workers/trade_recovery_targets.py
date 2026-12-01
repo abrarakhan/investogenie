@@ -22,7 +22,10 @@ from strategy_math.historical_path import (  # noqa: E402
 )
 
 
-def recovery_targets(bars, current_price, current_atr, move_1d, move_2d, horizon, tick=0.05, direction="LONG"):
+def recovery_targets(
+    bars, current_price, current_atr, move_1d, move_2d, horizon,
+    tick=0.05, direction="LONG", price_scale=1.0,
+):
     """Return an ATR objective plus the shared historical analogue path profile."""
     if current_price <= 0 or current_atr <= 0:
         return {
@@ -50,6 +53,7 @@ def recovery_targets(bars, current_price, current_atr, move_1d, move_2d, horizon
         horizon=horizon,
         tick=tick,
         direction=direction,
+        price_scale=price_scale,
     )
     return {
         "recoveryTarget": recovery,
@@ -76,7 +80,7 @@ def main():
     database_url = os.environ.get("DATABASE_URL", "postgresql://localhost:5432/investogenie")
     with psycopg2.connect(database_url) as connection, connection.cursor() as cursor:
         cursor.execute(
-            """select asset_id::text,date::text,open,high,low,close
+            """select asset_id::text,date::text,open,high,low,close,unadjusted_close
                  from public.daily_ohlcv
                 where asset_id=any(%s::uuid[])
                   and date < %s::date
@@ -84,13 +88,18 @@ def main():
             (ids, max_cutoff),
         )
         grouped = {}
-        for asset_id, date, open_, high, low, close in cursor.fetchall():
+        unadj_scale = {}
+        for asset_id, date, open_, high, low, close, unadj in cursor.fetchall():
             rows = grouped.setdefault(asset_id, [])
             if len(rows) < 600:
-                rows.append((date, float(open_), float(high), float(low), float(close)))
+                c_val = float(close)
+                rows.append((date, float(open_), float(high), float(low), c_val))
+                if unadj is not None and float(unadj) > 0 and c_val > 0:
+                    unadj_scale[(asset_id, date)] = float(unadj) / c_val
     output = {}
     for item in requests:
         bars = filter_bars_before_cutoff(list(reversed(grouped.get(item["assetId"], []))), item.get("cutoffDate"))
+        price_scale = unadj_scale.get((item["assetId"], bars[-1][0]), 1.0) if bars else 1.0
         prior = item.get("priorClose")
         prior2 = item.get("twoSessionClose")
         current = float(item["currentPrice"])
@@ -105,6 +114,7 @@ def main():
             item["horizon"],
             0.05 if item["market"] == "IN" else 0.01,
             item.get("direction", "LONG"),
+            price_scale=price_scale,
         )
     print(json.dumps(output))
 

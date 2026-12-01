@@ -393,7 +393,7 @@ function RevisedPlanPanel({ trade }: { trade: SwingLedgerTrade }) {
       {plan.action !== "UNAVAILABLE" && (plan.historicalTarget !== null || plan.high52w !== null) && (
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Metric
-            label={`Past-path target · ${plan.historicalSampleSize || 0} analogues`}
+            label={`Past-path peak · ${plan.historicalSampleSize || 0} analogues`}
             value={
               plan.historicalMedianTarget && plan.historicalTarget && plan.historicalMedianTarget !== plan.historicalTarget
                 ? `${price(plan.historicalMedianTarget)} – ${price(plan.historicalTarget)}`
@@ -429,7 +429,7 @@ function RevisedPlanPanel({ trade }: { trade: SwingLedgerTrade }) {
       <ul className="mt-3 space-y-1 text-xs leading-relaxed text-white/65">
         {plan.reasons.map((reason) => <li key={reason}>• {reason}</li>)}
       </ul>
-      <p className="mt-3 text-[11px] text-white/35">The frozen entry plan remains unchanged. Revised objectives are advisory guidance for the remaining quantity, not guaranteed prices or automatic broker orders.{plan.historicalTarget ? ` Historical path metrics use the ${plan.historicalSampleSize || 20} closest prior momentum-and-volatility windows over ${plan.historicalHorizon} sessions (median to 60th-percentile advance${plan.historicalEndReturnPct !== null && plan.historicalEndReturnPct !== undefined ? `; median window-end return ${plan.historicalEndReturnPct >= 0 ? "+" : ""}${plan.historicalEndReturnPct.toFixed(1)}%` : ""}).` : ""}</p>
+      <p className="mt-3 text-[11px] text-white/35">The frozen entry plan remains unchanged. Revised objectives are advisory guidance for the remaining quantity, not guaranteed prices or automatic broker orders.{plan.historicalTarget ? ` Historical path metrics use up to ${plan.historicalSampleSize || 20} spaced prior momentum-and-volatility windows over ${plan.historicalHorizon} sessions (median to 60th-percentile intraday peak MFE, not a guaranteed exit${plan.historicalEndReturnPct !== null && plan.historicalEndReturnPct !== undefined ? `; median window-end return ${plan.historicalEndReturnPct >= 0 ? "+" : ""}${plan.historicalEndReturnPct.toFixed(1)}%` : ""}).` : ""}</p>
     </div>
   );
 }

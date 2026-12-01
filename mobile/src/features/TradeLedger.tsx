@@ -114,7 +114,7 @@ export default function TradeLedger({ market }: { market: Market }) {
         {item.revisedPlan.action !== "UNAVAILABLE" && (item.revisedPlan.historicalTarget !== null && item.revisedPlan.historicalTarget !== undefined) && (
           <Text style={styles.recoveryMeta}>
             {[
-              `Past-path: ${item.revisedPlan.historicalMedianTarget ? `${money(item.revisedPlan.historicalMedianTarget, market)}–` : ""}${money(item.revisedPlan.historicalTarget, market)}`,
+              `Past-path peak: ${item.revisedPlan.historicalMedianTarget ? `${money(item.revisedPlan.historicalMedianTarget, market)}–` : ""}${money(item.revisedPlan.historicalTarget, market)}`,
               item.revisedPlan.historicalDaysToPeak ? `~${item.revisedPlan.historicalDaysToPeak}d to peak` : null,
               item.revisedPlan.historicalTypicalPullbackPct !== null && item.revisedPlan.historicalTypicalPullbackPct !== undefined
                 ? `dip ${item.revisedPlan.historicalTypicalPullbackPct.toFixed(1)}%`

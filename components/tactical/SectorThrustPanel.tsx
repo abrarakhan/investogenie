@@ -228,9 +228,9 @@ export default function SectorThrustPanel({
                                 <div className="font-mono text-[10px] text-white/45">
                                   {[
                                     mem.historicalPath.medianTarget && mem.historicalPath.target60
-                                      ? `Past-path ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
+                                      ? `Past-path peak ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
                                       : mem.historicalPath.target60
-                                        ? `Past-path ${formatPrice(mem.historicalPath.target60, market)}`
+                                        ? `Past-path peak ${formatPrice(mem.historicalPath.target60, market)}`
                                         : null,
                                     mem.historicalPath.daysToPeak !== null ? `~${mem.historicalPath.daysToPeak}d peak` : null,
                                     mem.historicalPath.typicalPullbackPct !== null ? `dip ${mem.historicalPath.typicalPullbackPct.toFixed(1)}%` : null,
@@ -278,9 +278,9 @@ export default function SectorThrustPanel({
                                 <div className="font-mono text-[10px] text-white/45">
                                   {[
                                     mem.historicalPath.medianTarget && mem.historicalPath.target60
-                                      ? `Past-path ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
+                                      ? `Past-path peak ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
                                       : mem.historicalPath.target60
-                                        ? `Past-path ${formatPrice(mem.historicalPath.target60, market)}`
+                                        ? `Past-path peak ${formatPrice(mem.historicalPath.target60, market)}`
                                         : null,
                                     mem.historicalPath.daysToPeak !== null ? `~${mem.historicalPath.daysToPeak}d peak` : null,
                                     mem.historicalPath.typicalPullbackPct !== null ? `dip ${mem.historicalPath.typicalPullbackPct.toFixed(1)}%` : null,

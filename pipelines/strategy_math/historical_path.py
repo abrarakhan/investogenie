@@ -36,8 +36,25 @@ def _round_to_tick(value: float, tick: float) -> float:
 
 def _normalize_split_bars(
     bars: list[tuple[str, float, float, float, float]],
+    price_scale: float = 1.0,
 ) -> list[tuple[str, float, float, float, float]]:
-    """Detect raw single-session split/bonus discontinuities (>1.8x or <0.55x) and rescale older bars."""
+    """Align historical bars to the live quote's unadjusted price scale.
+
+    - When `price_scale != 1.0` (derived from `daily_ohlcv.unadjusted_close / close` on
+      adjusted series like US Yahoo EOD), apply exact uniform rescaling so every split
+      and dividend ratio (including 6:5, 5:4, 3:2) matches the live quote scale.
+    - When `price_scale == 1.0` (raw NSE Bhavcopy bars), only rescale downward split
+      discontinuities (`ratio <= 0.55`, e.g. 2:1 / 5:1 / 10:1 splits) so genuine upward
+      gaps are never misread as splits. Small raw bonuses (e.g. 5:4) await an explicit
+      corporate-actions table rather than risking false positives on 15-20% circuit days.
+    """
+    if not bars:
+        return []
+    if price_scale != 1.0 and price_scale > 0 and math.isfinite(price_scale):
+        return [
+            (dt, o * price_scale, h * price_scale, l * price_scale, c * price_scale)
+            for dt, o, h, l, c in bars
+        ]
     if len(bars) < 2:
         return list(bars)
     out = list(bars)
@@ -48,7 +65,7 @@ def _normalize_split_bars(
         curr_o = bars[i][1] if bars[i][1] > 0 else bars[i][4]
         if prev_c > 0 and curr_o > 0:
             ratio = curr_o / prev_c
-            if ratio < 0.55 or ratio > 1.8:
+            if ratio <= 0.55:
                 cum_factor *= ratio
         if cum_factor != 1.0:
             dt, o, h, l, c = bars[i - 1]
@@ -76,6 +93,7 @@ def compute_historical_path(
     horizon: int = 10,
     tick: float = 0.05,
     direction: str = "LONG",
+    price_scale: float = 1.0,
 ) -> dict[str, Any]:
     """Return stock-specific historical path profile from completed daily bars."""
     horizon = max(2, min(int(horizon), 20))
@@ -96,7 +114,7 @@ def compute_historical_path(
     if current_price <= 0 or not bars:
         return empty
 
-    norm_bars = _normalize_split_bars(bars)
+    norm_bars = _normalize_split_bars(bars, price_scale=price_scale)
 
     # Guard against live quote vs adjusted-bar scale mismatch (e.g. >40% single-day unadjusted split gap)
     last_bar_close = norm_bars[-1][4]
@@ -248,9 +266,10 @@ def enrich_assets_with_historical_path(
     with conn.cursor() as cur:
         cur.execute(
             """
-            select asset_id::text, date::text, open::float, high::float, low::float, close::float
+            select asset_id::text, date::text, open::float, high::float, low::float, close::float,
+                   unadjusted_close::float
               from (
-                select o.asset_id, o.date, o.open, o.high, o.low, o.close,
+                select o.asset_id, o.date, o.open, o.high, o.low, o.close, o.unadjusted_close,
                        row_number() over (partition by o.asset_id order by o.date desc) as rn
                   from public.daily_ohlcv o
                  where o.asset_id = any(%s::uuid[])
@@ -262,8 +281,11 @@ def enrich_assets_with_historical_path(
             (ids, max_cutoff),
         )
         grouped: dict[str, list[tuple[str, float, float, float, float]]] = {}
-        for asset_id, dt, o, h, l, c in cur.fetchall():
+        unadj_by_asset_date: dict[tuple[str, str], float] = {}
+        for asset_id, dt, o, h, l, c, unadj in cur.fetchall():
             grouped.setdefault(asset_id, []).append((dt, o, h, l, c))
+            if unadj is not None and unadj > 0 and c > 0:
+                unadj_by_asset_date[(asset_id, dt)] = float(unadj) / float(c)
 
     out: dict[str, dict[str, Any]] = {}
     for item in items:
@@ -276,8 +298,9 @@ def enrich_assets_with_historical_path(
         bars = filter_bars_before_cutoff(grouped.get(aid, []), str(item_cutoff))
         if price <= 0 or not bars:
             continue
-        prior = bars[-1][4] if len(bars) >= 1 else None
-        prior2 = bars[-2][4] if len(bars) >= 2 else None
+        price_scale = unadj_by_asset_date.get((aid, bars[-1][0]), 1.0)
+        prior = bars[-1][4] * price_scale if len(bars) >= 1 else None
+        prior2 = bars[-2][4] * price_scale if len(bars) >= 2 else None
         move_1d = item.get("move1dPct")
         if move_1d is None and prior and prior > 0:
             move_1d = ((price / prior) - 1.0) * 100.0
@@ -293,5 +316,6 @@ def enrich_assets_with_historical_path(
             horizon=int(item.get("horizon") or 10),
             tick=tick,
             direction=str(item.get("direction") or "LONG"),
+            price_scale=price_scale,
         )
     return out

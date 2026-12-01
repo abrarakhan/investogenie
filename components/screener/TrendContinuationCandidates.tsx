@@ -70,7 +70,7 @@ function CandidateCard({ candidate, rank, planId, chartGesture }: { candidate: T
     {(typeof candidate.metrics.historical_target === "number" || typeof candidate.metrics.high_52w === "number") && (
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric
-          label={`Past-path target · ${typeof candidate.metrics.historical_sample_size === "number" ? candidate.metrics.historical_sample_size : 0} analogues`}
+          label={`Past-path peak · ${typeof candidate.metrics.historical_sample_size === "number" ? candidate.metrics.historical_sample_size : 0} analogues`}
           text={
             typeof candidate.metrics.historical_median_target === "number" && typeof candidate.metrics.historical_target === "number"
               ? `${candidate.metrics.historical_median_target.toFixed(2)} – ${candidate.metrics.historical_target.toFixed(2)}`

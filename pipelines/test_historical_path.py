@@ -69,6 +69,29 @@ class HistoricalPathTests(unittest.TestCase):
         self.assertLess(res["high52w"], 110.0)
         self.assertGreater(res["sixMonthReturnPct"], -5.0)
 
+    def test_adjusted_bars_rescaled_exactly_with_unadjusted_close_factor(self):
+        # Simulate adjusted US bars (e.g. 5:4 dividend/bonus factor = 1.25) vs live unadjusted quote 125
+        bars = []
+        for i in range(60):
+            p = 100.0
+            bars.append((f"2026-0{(i // 28) + 1}-{(i % 28) + 1:02d}", p, 104.0, 98.0, p))
+        res = compute_historical_path(
+            bars, current_price=125.0, current_atr=3.0, move_1d=0.0, move_2d=0.0,
+            horizon=5, tick=0.01, price_scale=1.25,
+        )
+        # 104 * 1.25 = 130.0 exact 52W high on unadjusted scale
+        self.assertAlmostEqual(res["high52w"], 130.0, places=2)
+        self.assertAlmostEqual(res["sixMonthReturnPct"], 0.0, places=1)
+
+    def test_genuine_upward_gap_is_not_misread_as_split(self):
+        # Raw bars with a genuine +90% upward gap must NOT rescale older bars upward
+        bars = []
+        for i in range(40):
+            p = 100.0 if i < 20 else 190.0
+            bars.append((f"2026-0{(i // 28) + 1}-{(i % 28) + 1:02d}", p, p * 1.02, p * 0.98, p))
+        res = compute_historical_path(bars, current_price=190.0, current_atr=5.0, move_1d=0.0, move_2d=0.0, horizon=5)
+        self.assertGreater(res["sixMonthReturnPct"], 80.0)
+
     def test_post_close_quote_guard_sql_protects_bhavcopy_and_breeze_correctly(self):
         intraday_sql = latest_quotes_guard_sql(post_close=False)
         self.assertIn("BREEZE_LIVE", intraday_sql)
