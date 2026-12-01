@@ -67,6 +67,35 @@ function CandidateCard({ candidate, rank, planId, chartGesture }: { candidate: T
       <Metric label="2R target" text={value(candidate.target)} />
     </div>}
 
+    {(typeof candidate.metrics.historical_target === "number" || typeof candidate.metrics.high_52w === "number") && (
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Metric
+          label={`Past-path target · ${typeof candidate.metrics.historical_sample_size === "number" ? candidate.metrics.historical_sample_size : 0} analogues`}
+          text={
+            typeof candidate.metrics.historical_median_target === "number" && typeof candidate.metrics.historical_target === "number"
+              ? `${candidate.metrics.historical_median_target.toFixed(2)} – ${candidate.metrics.historical_target.toFixed(2)}`
+              : value(candidate.metrics.historical_target)
+          }
+        />
+        <Metric
+          label="Est. days to peak"
+          text={typeof candidate.metrics.historical_days_to_peak === "number" ? `~${candidate.metrics.historical_days_to_peak} sessions` : "—"}
+        />
+        <Metric
+          label="Typical pullback"
+          text={typeof candidate.metrics.historical_pullback_pct === "number" ? `${candidate.metrics.historical_pullback_pct.toFixed(1)}%` : "—"}
+        />
+        <Metric
+          label="52W high · headroom"
+          text={
+            typeof candidate.metrics.high_52w === "number"
+              ? `${candidate.metrics.high_52w.toFixed(2)}${typeof candidate.metrics.headroom_52w_pct === "number" ? ` (${candidate.metrics.headroom_52w_pct >= 0 ? "+" : ""}${candidate.metrics.headroom_52w_pct.toFixed(0)}%)` : ""}`
+              : "—"
+          }
+        />
+      </div>
+    )}
+
     <details className="mt-4 rounded-lg border border-white/8 bg-black/15 px-4 py-3">
       <summary className="cursor-pointer text-xs font-bold text-white/55">Why it is here</summary>
       <div className="mt-3 space-y-1.5 text-xs leading-relaxed text-white/48">

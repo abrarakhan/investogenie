@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { isMarketOpenNow } from "@/lib/market-calendar.mjs";
 import type { MarketId } from "@/lib/types";
 import type {
+  HistoricalPathSummary,
   SectorThrustGroupLevel,
   SectorThrustGroupStatus,
   SectorThrustGroupView,
@@ -76,6 +77,7 @@ interface MemberRow {
   reference_entry: string | number | null;
   invalidation_stop: string | number | null;
   target_zone: string | number | null;
+  historical_path: unknown;
 }
 
 function toNum(v: unknown): number | null {
@@ -180,7 +182,8 @@ export async function getSectorThrustSnapshot(
     query<MemberRow>(
       `select m.group_id, m.asset_id::text, m.ticker, m.name, m.role, m.price,
               m.return_pct, m.rvol, m.avg_traded_value_20d, m.atr_pct, m.atr_extension,
-              m.first_seen_at, m.reason, m.reference_entry, m.invalidation_stop, m.target_zone
+              m.first_seen_at, m.reason, m.reference_entry, m.invalidation_stop, m.target_zone,
+              m.historical_path
          from public.sector_thrust_members m
          join public.sector_thrust_groups g on g.id = m.group_id
         where g.run_id = $1
@@ -216,6 +219,9 @@ export async function getSectorThrustSnapshot(
       referenceEntry: toNum(m.reference_entry),
       invalidationStop: toNum(m.invalidation_stop),
       targetZone: toNum(m.target_zone),
+      historicalPath: m.historical_path && typeof m.historical_path === "object"
+        ? (m.historical_path as HistoricalPathSummary)
+        : null,
     };
     if (view.role === "LEADER") entry.leaders.push(view);
     else entry.catchUp.push(view);

@@ -26,6 +26,7 @@ from typing import Iterable
 import psycopg2
 from psycopg2.extras import execute_values
 from strategy_math.armed_swing import expected_volume_share, valid_session_volume_curve
+from strategy_math.historical_path import enrich_assets_with_historical_path
 
 FEATURE_VERSION = "trend_continuation_v8_midway"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -1535,18 +1536,56 @@ def main() -> None:
             if result["status"] in ("NOT_QUALIFIED", "INVALID_DATA"):
                 continue
             metrics = result["metrics"]
-            payload.append((asset_id, ticker, name, result["asof_market_date"], result["status"], result.get("ready", False),
+            payload.append([asset_id, ticker, name, result["asof_market_date"], result["status"], result.get("ready", False),
                             result["score"], result.get("entry"), result.get("stop"), result.get("target"),
-                            json.dumps(metrics), json.dumps(result["reasons"]), FEATURE_VERSION,
+                            metrics, json.dumps(result["reasons"]), FEATURE_VERSION,
                             metrics.get("setup_variant"), metrics.get("deliv_pct"),
                             metrics.get("rel_deliv_20d"), metrics.get("ibs_close"),
                             metrics.get("nifty_alpha_1d"), tod_rvol, metrics.get("catalyst_tag"),
-                            metrics.get("days_since_results")))
+                            metrics.get("days_since_results"),
+                            asset_bars[-1].close])
+
+        # Batch-enrich stored candidates with stock-specific historical path profiles
+        if payload:
+            try:
+                hist_items = [
+                    {
+                        "assetId": row[0],
+                        "cutoffDate": row[3],
+                        "currentPrice": row[21],
+                        "atr": row[10].get("atr14"),
+                        "horizon": row[10].get("expected_holding_days") or STAIRCASE_HOLDING_DAYS,
+                    }
+                    for row in payload
+                ]
+                hist_map = enrich_assets_with_historical_path(conn, hist_items, market="IN")
+                for row in payload:
+                    hp = hist_map.get(row[0])
+                    if hp:
+                        row[10].update({
+                            "historical_median_target": hp.get("medianTarget"),
+                            "historical_target": hp.get("target60"),
+                            "historical_days_to_peak": hp.get("daysToPeak"),
+                            "historical_pullback_pct": hp.get("typicalPullbackPct"),
+                            "historical_pullback_price": hp.get("typicalPullbackPrice"),
+                            "historical_end_return_pct": hp.get("endReturnPct"),
+                            "high_52w": hp.get("high52w"),
+                            "headroom_52w_pct": hp.get("headroom52wPct"),
+                            "six_month_return_pct": hp.get("sixMonthReturnPct"),
+                            "historical_sample_size": hp.get("sampleSize"),
+                            "historical_horizon": hp.get("horizon"),
+                        })
+            except Exception as exc:
+                print(f"[trend-continuation] historical path enrichment skipped: {exc}")
+        serialized_payload = [
+            tuple(row[:10]) + (json.dumps(row[10]),) + tuple(row[11:21])
+            for row in payload
+        ]
         with conn.cursor() as cur:
             cur.execute("""delete from public.trend_continuation_signals s using public.assets a
                 where s.asset_id=a.id and (a.exchange <> 'NSE' or s.asof_market_date=any(%s::date[]))""",
                 (sorted(assessed_dates),))
-            if payload:
+            if serialized_payload:
                 execute_values(cur, """insert into public.trend_continuation_signals
                     (asset_id,ticker,name,asof_market_date,status,ready,score,entry,stop,target,metrics,reasons,feature_version,
                      setup_variant,deliv_pct,rel_deliv_20d,ibs_close,nifty_alpha_1d,tod_rvol,catalyst_tag,days_since_results)
@@ -1557,7 +1596,7 @@ def main() -> None:
                     setup_variant=excluded.setup_variant,deliv_pct=excluded.deliv_pct,
                     rel_deliv_20d=excluded.rel_deliv_20d,ibs_close=excluded.ibs_close,
                     nifty_alpha_1d=excluded.nifty_alpha_1d,tod_rvol=excluded.tod_rvol,catalyst_tag=excluded.catalyst_tag,
-                    days_since_results=excluded.days_since_results""", payload, page_size=500)
+                    days_since_results=excluded.days_since_results""", serialized_payload, page_size=500)
         conn.commit()
         print(f"[trend-continuation] assessed={len(assets)} stored={len(payload)} regime_positive={regime} version={FEATURE_VERSION}")
     finally:

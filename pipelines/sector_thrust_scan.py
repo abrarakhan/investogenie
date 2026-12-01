@@ -23,6 +23,7 @@ from psycopg2.extras import execute_values
 
 from strategy_math.sector_themes import TAXONOMY_VERSION, classify_asset, exchange_rank, is_etf_like
 from strategy_math.sector_thrust import RULE_VERSION, assess_market_checkpoint
+from strategy_math.historical_path import enrich_assets_with_historical_path
 
 MARKET_CONFIG = {
     "IN": {
@@ -223,6 +224,32 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
         )
         run_id = int(cur.fetchone()[0])
 
+        # Batch-enrich Leader & Catch-Up members with stock-specific historical path profiles
+        hist_map: dict[str, dict] = {}
+        try:
+            member_items = []
+            seen_assets: set[str] = set()
+            for g in result["groups"]:
+                for m in (g.get("leaders") or []) + (g.get("catchUp") or []):
+                    aid = str(m["assetId"])
+                    if aid in seen_assets:
+                        continue
+                    seen_assets.add(aid)
+                    atr_pct = m.get("atrPct")
+                    atr_abs = (float(m["price"]) * float(atr_pct) / 100.0) if (atr_pct and m.get("price")) else None
+                    member_items.append({
+                        "assetId": aid,
+                        "cutoffDate": session_date,
+                        "currentPrice": m["price"],
+                        "atr": atr_abs,
+                        "move1dPct": m.get("returnPct"),
+                        "horizon": 10,
+                    })
+            if member_items:
+                hist_map = enrich_assets_with_historical_path(conn, member_items, market=market)
+        except Exception as exc:
+            print(f"[sector-thrust] historical path enrichment skipped: {exc}")
+
         for g in result["groups"]:
             cur.execute(
                 """
@@ -247,11 +274,13 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
             group_id = int(cur.fetchone()[0])
             member_rows = []
             for m in (g.get("leaders") or []) + (g.get("catchUp") or []):
+                hp = hist_map.get(str(m["assetId"]))
                 member_rows.append((
                     group_id, m["assetId"], m["ticker"], m["name"], m["role"],
                     m["price"], m["returnPct"], m.get("rvol"), m.get("avgTradedValue20d"),
                     m.get("atrPct"), m.get("atrExtension"), m["firstSeenAt"], m["reason"],
                     m.get("referenceEntry"), m.get("invalidationStop"), m.get("targetZone"),
+                    json.dumps(hp) if hp else None,
                 ))
             if member_rows:
                 execute_values(
@@ -260,7 +289,7 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
                     insert into public.sector_thrust_members
                       (group_id, asset_id, ticker, name, role, price, return_pct, rvol,
                        avg_traded_value_20d, atr_pct, atr_extension, first_seen_at, reason,
-                       reference_entry, invalidation_stop, target_zone)
+                       reference_entry, invalidation_stop, target_zone, historical_path)
                     values %s
                     """,
                     member_rows,

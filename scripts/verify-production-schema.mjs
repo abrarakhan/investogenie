@@ -160,6 +160,7 @@ const requiredColumns = [
   ["sector_thrust_groups", "volume_confirmation_route"],
   ["sector_thrust_groups", "first_triggered_at"],
   ["sector_thrust_members", "atr_extension"],
+  ["sector_thrust_members", "historical_path"],
   ["swing_trade_ledger", "first_stop_breached_at"],
   ["swing_trade_ledger", "first_stop_breach_price"],
   ["swing_trade_ledger", "first_stop_breach_source"],

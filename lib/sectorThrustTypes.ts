@@ -12,6 +12,20 @@ export interface SectorThrustNewsItem {
   url: string | null;
 }
 
+export interface HistoricalPathSummary {
+  medianTarget: number | null;
+  target60: number | null;
+  daysToPeak: number | null;
+  typicalPullbackPct: number | null;
+  typicalPullbackPrice: number | null;
+  endReturnPct: number | null;
+  high52w: number | null;
+  headroom52wPct: number | null;
+  sixMonthReturnPct: number | null;
+  sampleSize: number;
+  horizon: number;
+}
+
 export interface SectorThrustMemberView {
   assetId: string;
   ticker: string;
@@ -28,6 +42,7 @@ export interface SectorThrustMemberView {
   referenceEntry: number | null;
   invalidationStop: number | null;
   targetZone: number | null;
+  historicalPath: HistoricalPathSummary | null;
 }
 
 export interface SectorThrustGroupView {

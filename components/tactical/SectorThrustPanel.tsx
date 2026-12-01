@@ -203,25 +203,43 @@ export default function SectorThrustPanel({
                       {g.leaders.length === 0 ? (
                         <div className="text-xs text-white/40">No qualifying leaders.</div>
                       ) : (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           {g.leaders.slice(0, 6).map((mem) => (
-                            <div key={mem.assetId} className="flex items-center justify-between gap-2 text-xs">
-                              <div className="min-w-0 truncate">
-                                <Link
-                                  href={`/terminal/${m}/stocks?search=${encodeURIComponent(mem.ticker)}`}
-                                  className="font-semibold text-white hover:text-[var(--ig-accent)]"
-                                >
-                                  {mem.ticker}
-                                </Link>
-                                <span className="ml-1.5 text-[11px] text-white/45">
-                                  {mem.rvol !== null ? `${mem.rvol.toFixed(1)}x` : "--"}
-                                  {mem.atrExtension !== null ? ` · ${mem.atrExtension.toFixed(1)} ATR` : ""}
-                                </span>
+                            <div key={mem.assetId} className="space-y-0.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 truncate">
+                                  <Link
+                                    href={`/terminal/${m}/stocks?search=${encodeURIComponent(mem.ticker)}`}
+                                    className="font-semibold text-white hover:text-[var(--ig-accent)]"
+                                  >
+                                    {mem.ticker}
+                                  </Link>
+                                  <span className="ml-1.5 text-[11px] text-white/45">
+                                    {mem.rvol !== null ? `${mem.rvol.toFixed(1)}x` : "--"}
+                                    {mem.atrExtension !== null ? ` · ${mem.atrExtension.toFixed(1)} ATR` : ""}
+                                  </span>
+                                </div>
+                                <div className="shrink-0 font-mono">
+                                  <span className="text-white/75">{formatPrice(mem.price, market)}</span>
+                                  <span className="ml-2 font-semibold text-emerald-400">{formatPct(mem.returnPct)}</span>
+                                </div>
                               </div>
-                              <div className="shrink-0 font-mono">
-                                <span className="text-white/75">{formatPrice(mem.price, market)}</span>
-                                <span className="ml-2 font-semibold text-emerald-400">{formatPct(mem.returnPct)}</span>
-                              </div>
+                              {mem.historicalPath && (mem.historicalPath.target60 !== null || mem.historicalPath.high52w !== null) && (
+                                <div className="font-mono text-[10px] text-white/45">
+                                  {[
+                                    mem.historicalPath.medianTarget && mem.historicalPath.target60
+                                      ? `Past-path ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
+                                      : mem.historicalPath.target60
+                                        ? `Past-path ${formatPrice(mem.historicalPath.target60, market)}`
+                                        : null,
+                                    mem.historicalPath.daysToPeak !== null ? `~${mem.historicalPath.daysToPeak}d peak` : null,
+                                    mem.historicalPath.typicalPullbackPct !== null ? `dip ${mem.historicalPath.typicalPullbackPct.toFixed(1)}%` : null,
+                                    mem.historicalPath.high52w !== null
+                                      ? `52W ${formatPrice(mem.historicalPath.high52w, market)}${mem.historicalPath.headroom52wPct !== null ? ` (${mem.historicalPath.headroom52wPct >= 0 ? "+" : ""}${mem.historicalPath.headroom52wPct.toFixed(0)}%)` : ""}`
+                                      : null,
+                                  ].filter(Boolean).join(" · ")}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -235,25 +253,43 @@ export default function SectorThrustPanel({
                       {g.catchUp.length === 0 ? (
                         <div className="text-xs text-white/40">No liquid names currently in the ≤ 1.0 ATR catch-up band.</div>
                       ) : (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           {g.catchUp.slice(0, 6).map((mem) => (
-                            <div key={mem.assetId} className="flex items-center justify-between gap-2 text-xs">
-                              <div className="min-w-0 truncate">
-                                <Link
-                                  href={`/terminal/${m}/stocks?search=${encodeURIComponent(mem.ticker)}`}
-                                  className="font-semibold text-white hover:text-[var(--ig-accent)]"
-                                >
-                                  {mem.ticker}
-                                </Link>
-                                <span className="ml-1.5 text-[11px] text-white/45">
-                                  {mem.atrExtension !== null ? `${mem.atrExtension.toFixed(2)} ATR` : "--"}
-                                  {mem.rvol !== null ? ` · ${mem.rvol.toFixed(1)}x` : ""}
-                                </span>
+                            <div key={mem.assetId} className="space-y-0.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 truncate">
+                                  <Link
+                                    href={`/terminal/${m}/stocks?search=${encodeURIComponent(mem.ticker)}`}
+                                    className="font-semibold text-white hover:text-[var(--ig-accent)]"
+                                  >
+                                    {mem.ticker}
+                                  </Link>
+                                  <span className="ml-1.5 text-[11px] text-white/45">
+                                    {mem.atrExtension !== null ? `${mem.atrExtension.toFixed(2)} ATR` : "--"}
+                                    {mem.rvol !== null ? ` · ${mem.rvol.toFixed(1)}x` : ""}
+                                  </span>
+                                </div>
+                                <div className="shrink-0 font-mono">
+                                  <span className="text-white/75">{formatPrice(mem.price, market)}</span>
+                                  <span className="ml-2 font-semibold text-sky-300">{formatPct(mem.returnPct)}</span>
+                                </div>
                               </div>
-                              <div className="shrink-0 font-mono">
-                                <span className="text-white/75">{formatPrice(mem.price, market)}</span>
-                                <span className="ml-2 font-semibold text-sky-300">{formatPct(mem.returnPct)}</span>
-                              </div>
+                              {mem.historicalPath && (mem.historicalPath.target60 !== null || mem.historicalPath.high52w !== null) && (
+                                <div className="font-mono text-[10px] text-white/45">
+                                  {[
+                                    mem.historicalPath.medianTarget && mem.historicalPath.target60
+                                      ? `Past-path ${formatPrice(mem.historicalPath.medianTarget, market)}–${formatPrice(mem.historicalPath.target60, market)}`
+                                      : mem.historicalPath.target60
+                                        ? `Past-path ${formatPrice(mem.historicalPath.target60, market)}`
+                                        : null,
+                                    mem.historicalPath.daysToPeak !== null ? `~${mem.historicalPath.daysToPeak}d peak` : null,
+                                    mem.historicalPath.typicalPullbackPct !== null ? `dip ${mem.historicalPath.typicalPullbackPct.toFixed(1)}%` : null,
+                                    mem.historicalPath.high52w !== null
+                                      ? `52W ${formatPrice(mem.historicalPath.high52w, market)}${mem.historicalPath.headroom52wPct !== null ? ` (${mem.historicalPath.headroom52wPct >= 0 ? "+" : ""}${mem.historicalPath.headroom52wPct.toFixed(0)}%)` : ""}`
+                                      : null,
+                                  ].filter(Boolean).join(" · ")}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
