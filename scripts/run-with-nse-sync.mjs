@@ -633,6 +633,7 @@ async function runQuoteRefreshRequest(trigger) {
 let lastIndiaPostCloseQuoteDate = null;
 
 const TRADE_RECOVERY_TIMEOUT_MS = 180_000;
+const TRADE_RECOVERY_SIGKILL_GRACE_MS = 5_000;
 
 function runTradeRecovery(market, mode, trigger) {
   if (!python || !existsSync(tradeRecoveryPipeline) || shuttingDown) return Promise.resolve({ ran: false });
@@ -643,29 +644,38 @@ function runTradeRecovery(market, mode, trigger) {
   return new Promise((resolveRun, rejectRun) => {
     let settled = false;
     let timedOut = false;
+    let killTimer = null;
     const child = spawn(python, [tradeRecoveryPipeline, "--market", market, "--mode", mode], {
       cwd: root, env: process.env, stdio: "inherit",
     });
     tradeRecoveryChildren.set(market, child);
-    const finish = (err, result) => {
+    const settle = (err, result) => {
       if (settled) return;
       settled = true;
       clearTimeout(watchdog);
-      tradeRecoveryChildren.delete(market);
       if (err) rejectRun(err);
       else resolveRun(result);
     };
     const watchdog = setTimeout(() => {
       timedOut = true;
       try { child.kill("SIGTERM"); } catch {}
-      finish(new Error(`trade recovery ${market} ${mode} (${trigger}) timed out after ${TRADE_RECOVERY_TIMEOUT_MS / 1000}s`));
+      killTimer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch {}
+      }, TRADE_RECOVERY_SIGKILL_GRACE_MS);
+      settle(new Error(`trade recovery ${market} ${mode} (${trigger}) timed out after ${TRADE_RECOVERY_TIMEOUT_MS / 1000}s`));
     }, TRADE_RECOVERY_TIMEOUT_MS);
-    child.once("error", (error) => finish(error));
+    child.once("error", (error) => {
+      clearTimeout(killTimer);
+      tradeRecoveryChildren.delete(market);
+      settle(error);
+    });
     child.once("close", (code, signal) => {
+      clearTimeout(killTimer);
+      tradeRecoveryChildren.delete(market);
       if (timedOut) return;
-      if (code === 0 && !signal) finish(null, { ran: true });
-      else if (shuttingDown) finish(null, { ran: false });
-      else finish(new Error(`trade recovery ${market} ${mode} (${trigger}) exited ${signal ?? code}`));
+      if (code === 0 && !signal) settle(null, { ran: true });
+      else if (shuttingDown) settle(null, { ran: false });
+      else settle(new Error(`trade recovery ${market} ${mode} (${trigger}) exited ${signal ?? code}`));
     });
   });
 }
