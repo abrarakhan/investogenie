@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, marketHolidayDates, refreshMarketHolidays } from "../lib/market-calendar.mjs";
 import { planIndiaPostCloseStage } from "../lib/postCloseQuoteWindow.mjs";
 import { createTradeRecoveryRunner } from "../lib/tradeRecoveryRunner.mjs";
+import { createWatchedChildRunner } from "../lib/watchedChildRunner.mjs";
 import { planDailyJob } from "../lib/dailyJobWindow.mjs";
 import { startEodScheduler } from "./eod-scheduler.mjs";
 import { startMlSnapshotScheduler } from "./ml-snapshot-scheduler.mjs";
@@ -105,14 +106,16 @@ const newsRefreshDisabled = process.env.NEWS_REFRESH_DISABLED === "1";
 const mobileAlertIntervalMinutes = Number(process.env.MOBILE_ALERT_INTERVAL_MINUTES ?? 2);
 const mobileAlertsDisabled = process.env.MOBILE_ALERTS_DISABLED === "1";
 const trendContinuationIntervalMinutes = Number(process.env.TREND_CONTINUATION_INTERVAL_MINUTES ?? 2);
+const trendContinuationTimeoutMs = Number(process.env.TREND_CONTINUATION_TIMEOUT_MS ?? 110_000);
 const trendContinuationDisabled = process.env.TREND_CONTINUATION_DISABLED === "1";
 const sectorThrustIntervalMinutes = Number(process.env.SECTOR_THRUST_INTERVAL_MINUTES ?? 5);
+const sectorThrustTimeoutMs = Number(process.env.SECTOR_THRUST_TIMEOUT_MS ?? 90_000);
 const sectorThrustDisabled = process.env.SECTOR_THRUST_DISABLED === "1";
 const sectorThrustPipeline = resolve(root, "pipelines/sector_thrust_scan.py");
 const tradeRecoveryPipeline = resolve(root, "pipelines/trade_recovery_monitor.py");
-let sectorThrustPromise = null;
+const sectorThrustChildren = new Map();
+const trendContinuationChildren = new Map();
 let sectorThrustTimer = null;
-let sectorThrustChild = null;
 let tradeRecoveryTimer = null;
 const tradeRecoveryChildren = new Map();
 const breezeAccountSyncIntervalMinutes = Number(process.env.BREEZE_ACCOUNT_SYNC_INTERVAL_MINUTES ?? 5);
@@ -186,8 +189,6 @@ let newsRefreshTimer = null;
 let newsRefreshPromise = null;
 let mobileAlertTimer = null;
 let mobileAlertPromise = null;
-let trendContinuationChild = null;
-let trendContinuationPromise = null;
 let trendContinuationTimer = null;
 let gmailDisclosureTimer = null;
 let gmailDisclosurePromise = null;
@@ -901,22 +902,38 @@ async function runMobileAlerts(trigger) {
   return mobileAlertPromise;
 }
 
+const trendContinuationRunner = createWatchedChildRunner({
+  name: "trend-continuation",
+  spawnFn: spawn,
+  command: python,
+  cwd: root,
+  env: process.env,
+  activeChildren: trendContinuationChildren,
+  isShuttingDown: () => shuttingDown,
+  defaultTimeoutMs: trendContinuationTimeoutMs,
+  sigkillGraceMs: 5_000,
+});
+
+const sectorThrustRunner = createWatchedChildRunner({
+  name: "sector-thrust",
+  spawnFn: spawn,
+  command: python,
+  cwd: root,
+  env: process.env,
+  activeChildren: sectorThrustChildren,
+  isShuttingDown: () => shuttingDown,
+  defaultTimeoutMs: sectorThrustTimeoutMs,
+  sigkillGraceMs: 5_000,
+});
+
 async function runTrendContinuation(trigger) {
-  if (trendContinuationDisabled || !isIndiaMarketOpen()) return;
-  if (trendContinuationPromise) return trendContinuationPromise;
-  trendContinuationPromise = new Promise((resolveRun, rejectRun) => {
-    const child = spawn(python, [trendContinuationPipeline, "--market", "IN"], {
-      cwd: root, env: process.env, stdio: "inherit", timeout: 110_000,
-    });
-    trendContinuationChild = child;
-    child.once("error", rejectRun);
-    child.once("close", (code, signal) => {
-      if (trendContinuationChild === child) trendContinuationChild = null;
-      if (code === 0 && !signal) resolveRun();
-      else rejectRun(new Error(`trend continuation ${trigger} exited ${signal ?? code}`));
-    });
-  }).finally(() => { trendContinuationPromise = null; });
-  return trendContinuationPromise;
+  if (trendContinuationDisabled || !isIndiaMarketOpen() || !existsSync(trendContinuationPipeline)) return;
+  return trendContinuationRunner.run({
+    key: "IN",
+    args: [trendContinuationPipeline, "--market", "IN"],
+    label: trigger,
+    timeoutMs: trendContinuationTimeoutMs,
+  });
 }
 
 function scheduleTrendContinuation() {
@@ -924,7 +941,7 @@ function scheduleTrendContinuation() {
     console.log("[trend-continuation] recurring scan disabled");
     return;
   }
-  console.log(`[trend-continuation] Python observation scan every ${trendContinuationIntervalMinutes} minutes during India market hours`);
+  console.log(`[trend-continuation] Python observation scan every ${trendContinuationIntervalMinutes} minutes during India market hours (timeout ${trendContinuationTimeoutMs / 1000}s)`);
   trendContinuationTimer = setInterval(() => runTrendContinuation("recurring").catch((error) => console.error(`[trend-continuation] recurring failed: ${error.message}`)), trendContinuationIntervalMinutes * 60 * 1000);
   if (!startupSyncDisabled) setTimeout(() => runTrendContinuation("startup").catch((error) => console.error(`[trend-continuation] startup failed: ${error.message}`)), 8_000);
 }
@@ -938,20 +955,12 @@ async function runSectorThrust(trigger, mode = "LIVE") {
     const mins = nowIst.getHours() * 60 + nowIst.getMinutes();
     if (mins < 9 * 60 + 30) return;
   }
-  if (sectorThrustPromise) return sectorThrustPromise;
-  sectorThrustPromise = new Promise((resolveRun, rejectRun) => {
-    const child = spawn(python, [sectorThrustPipeline, "--market", "IN", "--mode", mode], {
-      cwd: root, env: process.env, stdio: "inherit", timeout: 30_000,
-    });
-    sectorThrustChild = child;
-    child.once("error", rejectRun);
-    child.once("close", (code, signal) => {
-      if (sectorThrustChild === child) sectorThrustChild = null;
-      if (code === 0 && !signal) resolveRun();
-      else rejectRun(new Error(`sector thrust ${trigger} (${mode}) exited ${signal ?? code}`));
-    });
-  }).finally(() => { sectorThrustPromise = null; });
-  return sectorThrustPromise;
+  return sectorThrustRunner.run({
+    key: "IN",
+    args: [sectorThrustPipeline, "--market", "IN", "--mode", mode],
+    label: `${trigger} (${mode})`,
+    timeoutMs: sectorThrustTimeoutMs,
+  });
 }
 
 function scheduleSectorThrust() {
@@ -971,7 +980,7 @@ function scheduleSectorThrust() {
 function stopSectorThrust(signal) {
   if (sectorThrustTimer) clearInterval(sectorThrustTimer);
   sectorThrustTimer = null;
-  if (sectorThrustChild && !sectorThrustChild.killed) sectorThrustChild.kill(signal);
+  sectorThrustRunner.stopAll(signal);
 }
 
 function runCorporateActionsSync(date) {
@@ -1860,7 +1869,7 @@ function shutdown(signal) {
   if (marketHoursQuoteRefreshTimer) clearInterval(marketHoursQuoteRefreshTimer);
   if (newsRefreshTimer) clearInterval(newsRefreshTimer);
   if (mobileAlertTimer) clearInterval(mobileAlertTimer);
-  if (trendContinuationChild) trendContinuationChild.kill(signal);
+  trendContinuationRunner.stopAll(signal);
   if (trendContinuationTimer) clearInterval(trendContinuationTimer);
   if (gmailDisclosureTimer) clearInterval(gmailDisclosureTimer);
   if (backfillTimer) clearInterval(backfillTimer);
@@ -1910,7 +1919,7 @@ nextChild.on("close", (code, signal) => {
   if (marketRefreshTimer) clearInterval(marketRefreshTimer);
   if (marketHoursQuoteRefreshTimer) clearInterval(marketHoursQuoteRefreshTimer);
   if (mobileAlertTimer) clearInterval(mobileAlertTimer);
-  if (trendContinuationChild) trendContinuationChild.kill("SIGTERM");
+  trendContinuationRunner.stopAll("SIGTERM");
   if (trendContinuationTimer) clearInterval(trendContinuationTimer);
   if (backfillTimer) clearInterval(backfillTimer);
   if (emailDigestTimer) clearInterval(emailDigestTimer);
