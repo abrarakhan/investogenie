@@ -210,17 +210,34 @@ def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date) -
     return {}
 
 
-def latest_quotes_guard_sql(post_close: bool = False) -> str:
+# A post-close Yahoo quote may replace a same-day BREEZE_LIVE quote only when the two agree within this
+# fraction. The official close (last-30-minute VWAP) and the last traded price normally differ by well under
+# 1%; a larger gap means one source is wrong or stale, so the existing quote is kept and the finalized
+# bhavcopy close replaces it later.
+POST_CLOSE_MAX_BREEZE_DEVIATION = float(os.environ.get("INDIA_POST_CLOSE_MAX_BREEZE_DEVIATION", "0.05"))
+
+
+def latest_quotes_guard_sql(post_close: bool = False, max_breeze_deviation: float | None = None) -> str:
     """SQL WHERE guard for latest_quotes upserts.
 
     - Intraday (post_close=False): never overwrites same-day BREEZE_LIVE quotes.
-    - Post-close (post_close=True): may refresh over BREEZE_LIVE, but never overwrites
-      finalized BHAVCOPY or EOD quotes.
+    - Post-close (post_close=True): never overwrites finalized BHAVCOPY or EOD quotes, and may refresh a
+      same-day BREEZE_LIVE quote only when the new price is within `max_breeze_deviation` of it.
+
+    The text is used as part of an `execute_values` template, so a literal percent sign must be written
+    as `%%` (an unescaped `'%BHAVCOPY%'` raises "unsupported format character").
     """
     if post_close:
-        return """
-            where coalesce(public.latest_quotes.source, '') not like '%BHAVCOPY%'
-              and coalesce(public.latest_quotes.source, '') not like '%EOD%'
+        limit = float(POST_CLOSE_MAX_BREEZE_DEVIATION if max_breeze_deviation is None else max_breeze_deviation)
+        return f"""
+            where coalesce(public.latest_quotes.source, '') not like '%%BHAVCOPY%%'
+              and coalesce(public.latest_quotes.source, '') not like '%%EOD%%'
+              and not (
+                public.latest_quotes.source='BREEZE_LIVE'
+                and public.latest_quotes.as_of::date=(now() at time zone 'Asia/Kolkata')::date
+                and public.latest_quotes.price > 0
+                and abs(excluded.price / public.latest_quotes.price - 1) > {limit!r}
+              )
         """
     return """
             where not (

@@ -92,13 +92,24 @@ class HistoricalPathTests(unittest.TestCase):
         res = compute_historical_path(bars, current_price=190.0, current_atr=5.0, move_1d=0.0, move_2d=0.0, horizon=5)
         self.assertGreater(res["sixMonthReturnPct"], 80.0)
 
-    def test_post_close_quote_guard_sql_protects_bhavcopy_and_breeze_correctly(self):
+    def test_post_close_quote_guard_sql_survives_execute_values_templating(self):
+        # execute_values splits the statement on psycopg2's %-placeholders; a bare '%BHAVCOPY%' raised
+        # "unsupported format character 'B'" at the first post-close upsert.
+        from psycopg2.extras import _split_sql
+
+        for post_close in (False, True):
+            sql = f"insert into t (a) values %s on conflict (a) do update set a=excluded.a {latest_quotes_guard_sql(post_close)}"
+            _split_sql(sql.encode())  # raises ValueError on an unescaped percent sign
+
+    def test_post_close_quote_guard_sql_protects_final_quotes_and_deviant_breeze_overwrites(self):
         intraday_sql = latest_quotes_guard_sql(post_close=False)
         self.assertIn("BREEZE_LIVE", intraday_sql)
-        post_close_sql = latest_quotes_guard_sql(post_close=True)
-        self.assertIn("BHAVCOPY", post_close_sql)
-        self.assertIn("EOD", post_close_sql)
-        self.assertNotIn("BREEZE_LIVE", post_close_sql)
+        post_close_sql = latest_quotes_guard_sql(post_close=True, max_breeze_deviation=0.05)
+        self.assertIn("%%BHAVCOPY%%", post_close_sql)
+        self.assertIn("%%EOD%%", post_close_sql)
+        # BREEZE_LIVE may be refreshed only when the new price is within the deviation limit.
+        self.assertIn("abs(excluded.price / public.latest_quotes.price - 1) > 0.05", post_close_sql)
+        self.assertIn("public.latest_quotes.price > 0", post_close_sql)
 
 
 if __name__ == "__main__":

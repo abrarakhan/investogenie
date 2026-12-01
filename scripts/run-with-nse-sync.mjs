@@ -664,6 +664,8 @@ function runIndiaLiveQuoteSync(trigger, { postClose = false } = {}) {
     "--exchange", "ALL",
     "--batch-size", indiaQuoteBatchSize,
     "--sleep", indiaQuoteSleep,
+    // Priority set only (open trades, signals, live targets): that is what the app acts on; the rest of the
+    // universe gets its finalized close from the nightly NSE/BSE bhavcopy, which replaces any provisional quote.
     "--priority-only",
   ];
   if (postClose) args.push("--post-close");
