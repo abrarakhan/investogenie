@@ -94,37 +94,28 @@ ACTION_MAX_LOG_DISTANCE = 0.15  # the winning hypothesis must fit the observed e
 
 def apply_corporate_actions(
     bars: list[tuple[str, float, float, float, float]],
-    actions: list[tuple[str, float]] | None,
+    actions: list[tuple] | None,
     current_price: float | None = None,
     as_of: str | None = None,
 ) -> tuple[list[tuple[str, float, float, float, float]], bool]:
     """Put bars on one price scale using known share-count changes.
 
-    `actions` are (ex_date, share_ratio) pairs; the share count is multiplied by `share_ratio` on the
-    ex-date (2.0 = 2:1 split, 1.25 = 5:4 bonus, 0.1 = 1:10 consolidation), so an unadjusted price drops
-    to about price / share_ratio. A known ex-date says WHERE a discontinuity may sit; the bars say WHETHER
-    the stored series still contains it, because older history may already have been adjusted by the feed
-    (applying the ratio again would double-adjust it). For each action, compare the first ex-date open with
-    the prior close:
-
-    - close to 1 / share_ratio  -> bars before the ex-date are on the old scale: divide them by share_ratio
-    - close to 1 (no jump)      -> already adjusted: leave them
-    - neither decisively        -> ambiguous
-
-    When the ex-date is after the last stored bar but not after `as_of` (e.g. it is today), the live
-    `current_price` is the first post-ex observation and every bar is on the old scale if it shows the drop.
-
-    Returns (bars, ambiguous). Callers must withhold the profile when ambiguous is True (absent evidence
-    blocks); a price jump alone is never treated as a corporate action, so circuit-limit days stay intact.
+    `actions` are (ex_date, share_ratio) or (ex_date, share_ratio, bars_verdict) tuples.
+    When `bars_verdict` was pre-verified against Yahoo's split-adjusted Close using the
+    ratio-of-ratios test:
+    - 'UNADJUSTED' -> divide earlier bars by share_ratio (works even for small 1.05x/1.125x bonuses)
+    - 'ADJUSTED'   -> leave earlier bars untouched (never double-adjust)
+    Otherwise, falls back to the price-only ex-date discontinuity check.
     """
     if not bars or not actions:
         return list(bars), False
     factors = [1.0] * len(bars)
     ambiguous = False
-    for ex_date, ratio in sorted(actions):
+    for action in sorted(actions, key=lambda a: str(a[0])):
+        ex_date = action[0]
+        ratio = action[1]
+        verdict = action[2] if len(action) >= 3 else None
         if not (isinstance(ratio, (int, float)) and math.isfinite(ratio) and ratio > 0):
-            continue
-        if abs(math.log(ratio)) < ACTION_MIN_RATIO_LOG:
             continue
         ex = str(ex_date)[:10]
         index = next((i for i, bar in enumerate(bars) if str(bar[0])[:10] >= ex), None)
@@ -137,6 +128,17 @@ def apply_corporate_actions(
             continue  # no earlier bars to adjust
         else:
             post_ref = bars[index][1] if bars[index][1] > 0 else bars[index][4]
+
+        # Stored cross-feed verdict is decisive even for small bonus ratios (< 1.16x)
+        if verdict == "ADJUSTED":
+            continue
+        if verdict == "UNADJUSTED":
+            for j in range(index):
+                factors[j] /= ratio
+            continue
+
+        if abs(math.log(ratio)) < ACTION_MIN_RATIO_LOG:
+            continue
         prior_close = bars[index - 1][4]
         if prior_close <= 0 or post_ref <= 0:
             ambiguous = True
@@ -158,22 +160,22 @@ def apply_corporate_actions(
     ], ambiguous
 
 
-def load_corporate_actions(cur, asset_ids: list[str]) -> dict[str, list[tuple[str, float]]]:
-    """Return {asset_id: [(ex_date, share_ratio), ...]} for the given assets."""
+def load_corporate_actions(cur, asset_ids: list[str]) -> dict[str, list[tuple[str, float, str | None]]]:
+    """Return {asset_id: [(ex_date, share_ratio, bars_verdict), ...]} for the given assets."""
     if not asset_ids:
         return {}
     cur.execute(
         """
-        select asset_id::text, ex_date::text, share_ratio::float
+        select asset_id::text, ex_date::text, share_ratio::float, bars_verdict
           from public.corporate_actions
          where asset_id = any(%s::uuid[])
          order by asset_id, ex_date
         """,
         (asset_ids,),
     )
-    out: dict[str, list[tuple[str, float]]] = {}
-    for asset_id, ex_date, ratio in cur.fetchall():
-        out.setdefault(asset_id, []).append((ex_date, float(ratio)))
+    out: dict[str, list[tuple[str, float, str | None]]] = {}
+    for asset_id, ex_date, ratio, verdict in cur.fetchall():
+        out.setdefault(asset_id, []).append((ex_date, float(ratio), verdict))
     return out
 
 

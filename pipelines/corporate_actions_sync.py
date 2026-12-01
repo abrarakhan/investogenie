@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Refresh split / bonus events (share-count changes) for the Indian stocks the app acts on.
+"""Refresh split / bonus events (share-count changes) for Indian stocks.
 
 Yahoo reports every share-count change as a "stock split" with a ratio: 2.0 = 2:1 split,
-1.25 = 5:4 bonus, 0.1 = 1:10 consolidation. The rows land in public.corporate_actions and are used by
-pipelines/strategy_math/historical_path.py to put stored price history on one scale. Only the priority
-set (open trades, signals, live targets) is refreshed; that is the set the historical-path profiles are
-computed for.
+1.25 = 5:4 bonus, 0.1 = 1:10 consolidation. For each action, we compare our stored
+`daily_ohlcv` close ratio across the ex-date against Yahoo's split-adjusted `Close` ratio
+(ratio-of-ratios) to store a decisive `bars_verdict` ('UNADJUSTED', 'ADJUSTED', 'AMBIGUOUS'),
+enabling exact adjustment even for small ratios (<1.16x like 1.05x or 1.125x).
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ from india_quotes_sync import DEFAULT_DATABASE_URL, SUFFIX, load_assets
 SOURCE = "YAHOO_FINANCE_SPLITS"
 MIN_RATIO = 0.01
 MAX_RATIO = 1000.0
+VERDICT_MAX_LOG_DIST = 0.03
+VERDICT_MIN_MARGIN = 0.015
 
 
 def parse_args() -> argparse.Namespace:
@@ -41,6 +43,37 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--years", type=int, default=3, help="how far back to keep ex-dates (history lookback is ~600 bars)")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
+
+
+def classify_action_verdict(
+    share_ratio: float,
+    our_pre: float | None,
+    our_post: float | None,
+    yahoo_pre: float | None,
+    yahoo_post: float | None,
+) -> str | None:
+    """Compare stored close ratio vs Yahoo's split-adjusted close ratio across an ex-date.
+
+    discrepancy = (our_pre / our_post) / (yahoo_pre / yahoo_post)
+      - ~1.00       -> our bars are already adjusted ('ADJUSTED')
+      - ~share_ratio -> our bars still carry the unadjusted drop ('UNADJUSTED')
+      - neither     -> 'AMBIGUOUS'
+
+    Cancels out both the normal ex-date market move and any subsequent splits/bonuses.
+    """
+    if not all(v is not None and math.isfinite(v) and v > 0 for v in (share_ratio, our_pre, our_post, yahoo_pre, yahoo_post)):
+        return None
+    if share_ratio == 1.0:
+        return None
+    discrepancy = (our_pre / our_post) / (yahoo_pre / yahoo_post)
+    if discrepancy <= 0 or not math.isfinite(discrepancy):
+        return None
+    dist_unadjusted = abs(math.log(discrepancy / share_ratio))
+    dist_adjusted = abs(math.log(discrepancy))
+    best = min(dist_unadjusted, dist_adjusted)
+    if best > VERDICT_MAX_LOG_DIST or abs(dist_unadjusted - dist_adjusted) < VERDICT_MIN_MARGIN:
+        return "AMBIGUOUS"
+    return "UNADJUSTED" if dist_unadjusted < dist_adjusted else "ADJUSTED"
 
 
 def split_rows(asset_id: str, splits: "pd.Series", since: date) -> list[tuple[str, date, float, str]]:
@@ -62,8 +95,25 @@ def split_rows(asset_id: str, splits: "pd.Series", since: date) -> list[tuple[st
     return rows
 
 
-def fetch_batch(assets: list, exchange: str, retries: int, since: date, years: int) -> dict[str, list[tuple]] | None:
-    """Return {asset_id: rows} for a batch, or None when every attempt failed."""
+def _extract_yahoo_closes(section: "pd.DataFrame") -> dict[date, float]:
+    if "Close" not in section:
+        return {}
+    out: dict[date, float] = {}
+    for stamp, val in section["Close"].dropna().items():
+        try:
+            fval = float(val)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(fval) and fval > 0:
+            dt = stamp.date() if hasattr(stamp, "date") else stamp
+            out[dt] = fval
+    return out
+
+
+def fetch_batch(
+    assets: list, exchange: str, retries: int, since: date, years: int
+) -> tuple[dict[str, list[tuple]], dict[str, dict[date, float]]] | None:
+    """Return ({asset_id: rows}, {asset_id: {date: yahoo_close}}) for a batch, or None on failure."""
     symbols = [f"{asset.ticker}.{SUFFIX[exchange]}" for asset in assets]
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
@@ -80,10 +130,14 @@ def fetch_batch(assets: list, exchange: str, retries: int, since: date, years: i
                 timeout=45,
             )
             out: dict[str, list[tuple]] = {}
+            closes: dict[str, dict[date, float]] = {}
             if not isinstance(frame.columns, pd.MultiIndex):
                 if len(assets) == 1 and "Stock Splits" in frame:
-                    out[assets[0].asset_id] = split_rows(assets[0].asset_id, frame["Stock Splits"], since)
-                return out
+                    aid = assets[0].asset_id
+                    out[aid] = split_rows(aid, frame["Stock Splits"], since)
+                    if out[aid]:
+                        closes[aid] = _extract_yahoo_closes(frame)
+                return out, closes
             available = set(frame.columns.get_level_values(0))
             for asset, symbol in zip(assets, symbols):
                 if symbol not in available:
@@ -91,13 +145,60 @@ def fetch_batch(assets: list, exchange: str, retries: int, since: date, years: i
                 section = frame[symbol]
                 if "Stock Splits" not in section:
                     continue
-                out[asset.asset_id] = split_rows(asset.asset_id, section["Stock Splits"].dropna(), since)
-            return out
+                rows = split_rows(asset.asset_id, section["Stock Splits"].dropna(), since)
+                out[asset.asset_id] = rows
+                if rows:
+                    closes[asset.asset_id] = _extract_yahoo_closes(section)
+            return out, closes
         except Exception as exc:  # noqa: BLE001 - network/provider errors are retried, then reported
             last_error = exc
             time.sleep(min(2.0 * attempt, 5.0))
     print(f"  batch failed after {retries} attempt(s): {last_error}", file=sys.stderr)
     return None
+
+
+def resolve_verdicts(
+    conn,
+    raw_rows: list[tuple[str, date, float, str]],
+    yahoo_closes: dict[str, dict[date, float]],
+) -> list[tuple[str, date, float, str, str | None]]:
+    """Attach ratio-of-ratios `bars_verdict` to each action row using our stored daily_ohlcv closes."""
+    if not raw_rows:
+        return []
+    asset_ids = list({r[0] for r in raw_rows})
+    min_ex = min(r[1] for r in raw_rows) - timedelta(days=14)
+    max_ex = max(r[1] for r in raw_rows) + timedelta(days=7)
+    our_closes: dict[str, list[tuple[date, float]]] = {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select asset_id::text, date, close::float
+              from public.daily_ohlcv
+             where asset_id = any(%s::uuid[])
+               and date between %s::date and %s::date
+             order by asset_id, date asc
+            """,
+            (asset_ids, min_ex, max_ex),
+        )
+        for aid, dt, close in cur.fetchall():
+            our_closes.setdefault(aid, []).append((dt, float(close)))
+
+    enriched: list[tuple[str, date, float, str, str | None]] = []
+    for aid, ex_date, ratio, source in raw_rows:
+        bars = our_closes.get(aid, [])
+        y_map = yahoo_closes.get(aid, {})
+        verdict: str | None = None
+        if bars and y_map:
+            pre_bars = [b for b in bars if b[0] < ex_date and b[0] in y_map]
+            post_bars = [b for b in bars if b[0] >= ex_date and b[0] in y_map]
+            if pre_bars and post_bars:
+                pre_dt, our_pre = pre_bars[-1]
+                post_dt, our_post = post_bars[0]
+                verdict = classify_action_verdict(
+                    ratio, our_pre, our_post, y_map.get(pre_dt), y_map.get(post_dt)
+                )
+        enriched.append((aid, ex_date, ratio, source, verdict))
+    return enriched
 
 
 def upsert(conn, rows: list[tuple]) -> int:
@@ -107,14 +208,20 @@ def upsert(conn, rows: list[tuple]) -> int:
         execute_values(
             cur,
             """
-            insert into public.corporate_actions (asset_id, ex_date, share_ratio, source)
+            insert into public.corporate_actions (asset_id, ex_date, share_ratio, source, bars_verdict, bars_verdict_checked_at)
             values %s
             on conflict (asset_id, ex_date) do update set
               share_ratio = excluded.share_ratio,
               source = excluded.source,
+              bars_verdict = coalesce(excluded.bars_verdict, public.corporate_actions.bars_verdict),
+              bars_verdict_checked_at = case when excluded.bars_verdict is not null then now() else public.corporate_actions.bars_verdict_checked_at end,
               fetched_at = now()
             """,
-            rows,
+            [
+                (r[0], r[1], r[2], r[3], r[4] if len(r) > 4 else None, "now()" if (len(r) > 4 and r[4] is not None) else None)
+                for r in rows
+            ],
+            template="(%s, %s, %s, %s, %s, %s::timestamptz)",
             page_size=500,
         )
     conn.commit()
@@ -134,16 +241,18 @@ def main() -> None:
             for start in range(0, len(assets), args.batch_size):
                 batch = assets[start : start + args.batch_size]
                 batches += 1
-                found = fetch_batch(batch, exchange, max(1, args.retries), since, args.years)
-                if found is None:
+                fetched = fetch_batch(batch, exchange, max(1, args.retries), since, args.years)
+                if fetched is None:
                     batches_failed += 1
                 else:
+                    found, y_closes = fetched
                     scanned += len(found)
-                    rows = [row for rows_ in found.values() for row in rows_]
+                    raw_rows = [row for rows_ in found.values() for row in rows_]
+                    rows = resolve_verdicts(conn, raw_rows, y_closes)
                     if not args.dry_run:
                         written += upsert(conn, rows)
                     for row in rows:
-                        print(f"  {exchange} {row[0][:8]} ex={row[1]} ratio={row[2]}")
+                        print(f"  {exchange} {row[0][:8]} ex={row[1]} ratio={row[2]} verdict={row[4]}")
                 if args.sleep > 0:
                     time.sleep(args.sleep)
     finally:

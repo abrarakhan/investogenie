@@ -3,7 +3,7 @@ from datetime import date
 
 import pandas as pd
 
-from corporate_actions_sync import split_rows
+from corporate_actions_sync import classify_action_verdict, split_rows
 from strategy_math.historical_path import apply_corporate_actions, compute_historical_path
 
 
@@ -163,6 +163,39 @@ class SplitRowsTests(unittest.TestCase):
         self.assertNotIn("withheldReason", res)
         self.assertAlmostEqual(res["high52w"], 102.0, places=2)
         self.assertIsNotNone(res["medianTarget"])
+
+    def test_ratio_of_ratios_classifies_small_bonus_even_with_market_move_and_later_split(self):
+        # 1.05x bonus on ex-date where the stock also rallied +4% on ex-date, AND later had a 2:1 split
+        # Yahoo adjusted closes: pre=50.0, post=52.0 (yahoo_pre/yahoo_post = 50/52)
+        # Our unadjusted bars: pre=105.0, post=104.0 (our_pre/our_post = 105/104 = 1.05 * 50/52)
+        self.assertEqual(
+            classify_action_verdict(1.05, our_pre=105.0, our_post=104.0, yahoo_pre=50.0, yahoo_post=52.0),
+            "UNADJUSTED",
+        )
+        # Already-adjusted bars: pre=100.0, post=104.0 (our_pre/our_post = 100/104 = 50/52)
+        self.assertEqual(
+            classify_action_verdict(1.05, our_pre=100.0, our_post=104.0, yahoo_pre=50.0, yahoo_post=52.0),
+            "ADJUSTED",
+        )
+        # 1.125x (9:8) bonus unadjusted
+        self.assertEqual(
+            classify_action_verdict(1.125, our_pre=112.5, our_post=100.0, yahoo_pre=50.0, yahoo_post=50.0),
+            "UNADJUSTED",
+        )
+
+    def test_stored_unadjusted_verdict_applies_small_1_05x_bonus(self):
+        bars = [
+            ("2026-08-01", 105.0, 106.0, 104.0, 105.0),
+            ("2026-08-02", 100.0, 101.0, 99.0, 100.0),
+        ]
+        adjusted, ambiguous = apply_corporate_actions(bars, [("2026-08-02", 1.05, "UNADJUSTED")])
+        self.assertFalse(ambiguous)
+        self.assertAlmostEqual(adjusted[0][4], 100.0, places=2)
+        self.assertAlmostEqual(adjusted[1][4], 100.0, places=2)
+
+        untouched, ambiguous2 = apply_corporate_actions(bars, [("2026-08-02", 1.05, "ADJUSTED")])
+        self.assertFalse(ambiguous2)
+        self.assertAlmostEqual(untouched[0][4], 105.0, places=2)
 
 
 if __name__ == "__main__":
