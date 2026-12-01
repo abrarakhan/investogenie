@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, marketHolidayDates, refreshMarketHolidays } from "../lib/market-calendar.mjs";
 import { planIndiaPostCloseStage } from "../lib/postCloseQuoteWindow.mjs";
 import { createTradeRecoveryRunner } from "../lib/tradeRecoveryRunner.mjs";
+import { planDailyJob } from "../lib/dailyJobWindow.mjs";
 import { startEodScheduler } from "./eod-scheduler.mjs";
 import { startMlSnapshotScheduler } from "./ml-snapshot-scheduler.mjs";
 import { runForwardTestStage } from "./forward-test-scheduler.mjs";
@@ -637,6 +638,15 @@ let indiaPostCloseRecoveryAttemptsDate = null;
 let indiaPostCloseRecoveryAttempts = 0;
 let indiaPostCloseQuoteSyncAttemptsDate = null;
 let indiaPostCloseQuoteSyncAttempts = 0;
+// Split/bonus events for the priority stocks, from Yahoo, once per IST night (market closed, after bhavcopy).
+const corporateActionsDisabled = process.env.CORPORATE_ACTIONS_SYNC_DISABLED === "1";
+const corporateActionsPipeline = resolve(root, "pipelines/corporate_actions_sync.py");
+const corporateActionsTimeoutMs = Number(process.env.CORPORATE_ACTIONS_SYNC_TIMEOUT_MS ?? 600_000);
+let corporateActionsTimer = null;
+let corporateActionsChild = null;
+let lastCorporateActionsDate = null;
+let corporateActionsAttemptsDate = null;
+let corporateActionsAttempts = 0;
 const runTradeRecovery = createTradeRecoveryRunner({
   spawnFn: spawn,
   python,
@@ -962,6 +972,61 @@ function stopSectorThrust(signal) {
   if (sectorThrustTimer) clearInterval(sectorThrustTimer);
   sectorThrustTimer = null;
   if (sectorThrustChild && !sectorThrustChild.killed) sectorThrustChild.kill(signal);
+}
+
+function runCorporateActionsSync(date) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(python, [corporateActionsPipeline], { cwd: root, env: process.env, stdio: "inherit" });
+    corporateActionsChild = child;
+    const killer = setTimeout(() => {
+      try { child.kill("SIGTERM"); } catch {}
+      setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5_000);
+    }, corporateActionsTimeoutMs);
+    child.once("error", (error) => {
+      clearTimeout(killer);
+      corporateActionsChild = null;
+      rejectRun(error);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(killer);
+      corporateActionsChild = null;
+      if (code === 0 && !signal) resolveRun();
+      else if (shuttingDown) resolveRun();
+      else rejectRun(new Error(`corporate actions sync (${date}) exited ${signal ?? code}`));
+    });
+  });
+}
+
+function scheduleCorporateActionsSync() {
+  if (corporateActionsDisabled || !python || !existsSync(corporateActionsPipeline)) return;
+  console.log("[corporate-actions] split/bonus refresh nightly 22:30-23:45 IST (up to 3 attempts)");
+  corporateActionsTimer = setInterval(() => {
+    if (shuttingDown || corporateActionsChild) return;
+    const date = planDailyJob({
+      lastCompletedDate: lastCorporateActionsDate,
+      attemptsDate: corporateActionsAttemptsDate,
+      attempts: corporateActionsAttempts,
+      startMinute: 22 * 60 + 30,
+      endMinute: 23 * 60 + 45,
+    });
+    if (!date) return;
+    if (corporateActionsAttemptsDate !== date) {
+      corporateActionsAttemptsDate = date;
+      corporateActionsAttempts = 0;
+    }
+    corporateActionsAttempts += 1;
+    runCorporateActionsSync(date)
+      .then(() => {
+        lastCorporateActionsDate = date;
+      })
+      .catch((error) => console.error(`[corporate-actions] ${error.message}`));
+  }, 5 * 60 * 1000);
+}
+
+function stopCorporateActionsSync(signal) {
+  if (corporateActionsTimer) clearInterval(corporateActionsTimer);
+  corporateActionsTimer = null;
+  if (corporateActionsChild) corporateActionsChild.kill(signal);
 }
 
 function scheduleTradeRecovery() {
@@ -1781,6 +1846,7 @@ function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   stopTradeRecovery(signal);
+  stopCorporateActionsSync(signal);
   stopSectorThrust(signal);
   stopEodScheduler();
   if (eodChild) eodChild.kill(signal);
@@ -1833,6 +1899,7 @@ nextChild.on("error", (error) => {
 });
 nextChild.on("close", (code, signal) => {
   stopTradeRecovery("SIGTERM");
+  stopCorporateActionsSync("SIGTERM");
   stopSectorThrust("SIGTERM");
   if (dailyTimer) clearTimeout(dailyTimer);
   if (amfiDailyTimer) clearTimeout(amfiDailyTimer);
@@ -2008,6 +2075,7 @@ scheduleNewsRefresh();
 scheduleTrendContinuation();
 scheduleSectorThrust();
 scheduleTradeRecovery();
+scheduleCorporateActionsSync();
 scheduleMobileAlerts();
 scheduleGmailDisclosureSync();
 scheduleBackfillCron();

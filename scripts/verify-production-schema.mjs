@@ -67,6 +67,7 @@ const requiredRelations = [
   "public.sector_thrust_groups",
   "public.sector_thrust_members",
   "public.swing_trade_recovery_state",
+  "public.corporate_actions",
 ];
 const requiredColumns = [
   ["corporate_event_sync_state", "authoritative_source"],
@@ -161,6 +162,11 @@ const requiredColumns = [
   ["sector_thrust_groups", "first_triggered_at"],
   ["sector_thrust_members", "atr_extension"],
   ["sector_thrust_members", "historical_path"],
+  ["corporate_actions", "asset_id"],
+  ["corporate_actions", "ex_date"],
+  ["corporate_actions", "share_ratio"],
+  ["corporate_actions", "source"],
+  ["corporate_actions", "fetched_at"],
   ["swing_trade_ledger", "first_stop_breached_at"],
   ["swing_trade_ledger", "first_stop_breach_price"],
   ["swing_trade_ledger", "first_stop_breach_source"],

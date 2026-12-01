@@ -84,6 +84,99 @@ def filter_bars_before_cutoff(
     return [b for b in bars if str(b[0])[:10] < cut]
 
 
+# A known corporate action is applied only when the bars around its ex-date clearly show whether the
+# stored series is on the old (unadjusted) scale or already adjusted. Both distances are |ln| of the
+# ex-date price ratio from the two hypotheses; the winner must be decisive and must itself be plausible.
+ACTION_MIN_RATIO_LOG = 0.15   # ignore |ln(share_ratio)| below this (<~1.16x); indistinguishable from noise
+ACTION_DECISIVE_MARGIN = 0.03  # the two hypotheses must differ by at least this much in ln-distance
+ACTION_MAX_LOG_DISTANCE = 0.15  # the winning hypothesis must fit the observed ex-date move this well
+
+
+def apply_corporate_actions(
+    bars: list[tuple[str, float, float, float, float]],
+    actions: list[tuple[str, float]] | None,
+    current_price: float | None = None,
+    as_of: str | None = None,
+) -> tuple[list[tuple[str, float, float, float, float]], bool]:
+    """Put bars on one price scale using known share-count changes.
+
+    `actions` are (ex_date, share_ratio) pairs; the share count is multiplied by `share_ratio` on the
+    ex-date (2.0 = 2:1 split, 1.25 = 5:4 bonus, 0.1 = 1:10 consolidation), so an unadjusted price drops
+    to about price / share_ratio. A known ex-date says WHERE a discontinuity may sit; the bars say WHETHER
+    the stored series still contains it, because older history may already have been adjusted by the feed
+    (applying the ratio again would double-adjust it). For each action, compare the first ex-date open with
+    the prior close:
+
+    - close to 1 / share_ratio  -> bars before the ex-date are on the old scale: divide them by share_ratio
+    - close to 1 (no jump)      -> already adjusted: leave them
+    - neither decisively        -> ambiguous
+
+    When the ex-date is after the last stored bar but not after `as_of` (e.g. it is today), the live
+    `current_price` is the first post-ex observation and every bar is on the old scale if it shows the drop.
+
+    Returns (bars, ambiguous). Callers must withhold the profile when ambiguous is True (absent evidence
+    blocks); a price jump alone is never treated as a corporate action, so circuit-limit days stay intact.
+    """
+    if not bars or not actions:
+        return list(bars), False
+    factors = [1.0] * len(bars)
+    ambiguous = False
+    for ex_date, ratio in sorted(actions):
+        if not (isinstance(ratio, (int, float)) and math.isfinite(ratio) and ratio > 0):
+            continue
+        if abs(math.log(ratio)) < ACTION_MIN_RATIO_LOG:
+            continue
+        ex = str(ex_date)[:10]
+        index = next((i for i, bar in enumerate(bars) if str(bar[0])[:10] >= ex), None)
+        if index is None:
+            if not (current_price and current_price > 0 and as_of and ex <= str(as_of)[:10]):
+                continue  # ex-date is still in the future relative to the data
+            index = len(bars)
+            post_ref = float(current_price)
+        elif index == 0:
+            continue  # no earlier bars to adjust
+        else:
+            post_ref = bars[index][1] if bars[index][1] > 0 else bars[index][4]
+        prior_close = bars[index - 1][4]
+        if prior_close <= 0 or post_ref <= 0:
+            ambiguous = True
+            continue
+        observed = post_ref / prior_close
+        dist_unadjusted = abs(math.log(observed * ratio))  # fell by ~share_ratio
+        dist_adjusted = abs(math.log(observed))  # no jump
+        best = min(dist_unadjusted, dist_adjusted)
+        if abs(dist_unadjusted - dist_adjusted) < ACTION_DECISIVE_MARGIN or best > ACTION_MAX_LOG_DISTANCE:
+            ambiguous = True
+            continue
+        if dist_unadjusted < dist_adjusted:
+            for j in range(index):
+                factors[j] /= ratio
+    if all(f == 1.0 for f in factors):
+        return list(bars), ambiguous
+    return [
+        (dt, o * f, h * f, l * f, c * f) for (dt, o, h, l, c), f in zip(bars, factors)
+    ], ambiguous
+
+
+def load_corporate_actions(cur, asset_ids: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """Return {asset_id: [(ex_date, share_ratio), ...]} for the given assets."""
+    if not asset_ids:
+        return {}
+    cur.execute(
+        """
+        select asset_id::text, ex_date::text, share_ratio::float
+          from public.corporate_actions
+         where asset_id = any(%s::uuid[])
+         order by asset_id, ex_date
+        """,
+        (asset_ids,),
+    )
+    out: dict[str, list[tuple[str, float]]] = {}
+    for asset_id, ex_date, ratio in cur.fetchall():
+        out.setdefault(asset_id, []).append((ex_date, float(ratio)))
+    return out
+
+
 def compute_historical_path(
     bars: list[tuple[str, float, float, float, float]],
     current_price: float,
@@ -94,6 +187,8 @@ def compute_historical_path(
     tick: float = 0.05,
     direction: str = "LONG",
     price_scale: float = 1.0,
+    actions: list[tuple[str, float]] | None = None,
+    as_of: str | None = None,
 ) -> dict[str, Any]:
     """Return stock-specific historical path profile from completed daily bars."""
     horizon = max(2, min(int(horizon), 20))
@@ -113,6 +208,12 @@ def compute_historical_path(
     }
     if current_price <= 0 or not bars:
         return empty
+
+    # Known splits/bonuses first (exact, evidence-checked); the price-jump heuristic below only
+    # catches what is left, e.g. a large split missing from the corporate-actions table.
+    bars, actions_ambiguous = apply_corporate_actions(bars, actions, current_price=current_price, as_of=as_of)
+    if actions_ambiguous:
+        return {**empty, "withheldReason": "corporate_action_ambiguous"}
 
     norm_bars = _normalize_split_bars(bars, price_scale=price_scale)
 
@@ -286,6 +387,9 @@ def enrich_assets_with_historical_path(
             grouped.setdefault(asset_id, []).append((dt, o, h, l, c))
             if unadj is not None and unadj > 0 and c > 0:
                 unadj_by_asset_date[(asset_id, dt)] = float(unadj) / float(c)
+        # India bars mix raw bhavcopy with feed-adjusted history; US bars are already adjusted via
+        # unadjusted_close, so known actions are applied to India only (never double-adjust).
+        actions_by_asset = load_corporate_actions(cur, ids) if market == "IN" else {}
 
     out: dict[str, dict[str, Any]] = {}
     for item in items:
@@ -317,5 +421,7 @@ def enrich_assets_with_historical_path(
             tick=tick,
             direction=str(item.get("direction") or "LONG"),
             price_scale=price_scale,
+            actions=actions_by_asset.get(aid),
+            as_of=str(item_cutoff)[:10],
         )
     return out
