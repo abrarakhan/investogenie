@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 
 from india_quotes_sync import load_assets
 
@@ -15,6 +16,7 @@ class _Cursor:
 
     def execute(self, sql, _params) -> None:
         self.sql = sql
+        self.params = _params
 
     def fetchall(self):
         return []
@@ -42,9 +44,19 @@ class IndiaQuotePriorityTests(unittest.TestCase):
 
         load_assets(connection, "NSE", None, priority_only=True)
 
-        self.assertIn("q.source='BREEZE_LIVE'", connection.last_cursor.sql)
+        self.assertIn("coalesce(q.source, '')='BREEZE_LIVE'", connection.last_cursor.sql)
         self.assertIn("Asia/Kolkata", connection.last_cursor.sql)
         self.assertNotIn("q.updated_at >= now() - interval '20 minutes'", connection.last_cursor.sql)
+
+
+    def test_post_close_includes_breeze_and_reads_previous_session_close(self) -> None:
+        connection = _Connection()
+        session = date(2026, 12, 1)
+        load_assets(connection, "NSE", None, priority_only=True, include_breeze=True, before_session=session)
+
+        self.assertIn("and (%s or not (", connection.last_cursor.sql)
+        self.assertIn("o.date < %s::date", connection.last_cursor.sql)
+        self.assertEqual(connection.last_cursor.params, [session, session, "NSE", True, "NSE", True])
 
 
 if __name__ == "__main__":

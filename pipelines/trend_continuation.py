@@ -13,6 +13,8 @@ not create an execution plan or broker order.
 """
 from __future__ import annotations
 
+from time import monotonic
+
 import argparse
 import bisect
 import json
@@ -26,7 +28,7 @@ from typing import Iterable
 import psycopg2
 from psycopg2.extras import execute_values
 from strategy_math.armed_swing import expected_volume_share, valid_session_volume_curve
-from strategy_math.historical_path import enrich_assets_with_historical_path
+from strategy_math.historical_path import enrich_assets_with_historical_path, historical_path_savepoint
 
 FEATURE_VERSION = "trend_continuation_v8_midway"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -1421,6 +1423,7 @@ def load_recent_results(cur, asset_ids: list[str], session_dates: list[str],
 
 
 def main() -> None:
+    started_at = monotonic()
     parser = argparse.ArgumentParser()
     parser.add_argument("--market", choices=("IN",), default="IN")
     parser.add_argument("--limit", type=int, default=3000)
@@ -1558,7 +1561,8 @@ def main() -> None:
                     }
                     for row in payload
                 ]
-                hist_map = enrich_assets_with_historical_path(conn, hist_items, market="IN")
+                with historical_path_savepoint(conn):
+                    hist_map = enrich_assets_with_historical_path(conn, hist_items, market="IN")
                 for row in payload:
                     hp = hist_map.get(row[0])
                     if hp:
@@ -1598,7 +1602,7 @@ def main() -> None:
                     nifty_alpha_1d=excluded.nifty_alpha_1d,tod_rvol=excluded.tod_rvol,catalyst_tag=excluded.catalyst_tag,
                     days_since_results=excluded.days_since_results""", serialized_payload, page_size=500)
         conn.commit()
-        print(f"[trend-continuation] assessed={len(assets)} stored={len(payload)} regime_positive={regime} version={FEATURE_VERSION}")
+        print(f"[trend-continuation] assessed={len(assets)} stored={len(payload)} regime_positive={regime} version={FEATURE_VERSION} duration_ms={int((monotonic() - started_at) * 1000)}")
     finally:
         conn.close()
 

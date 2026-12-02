@@ -23,7 +23,7 @@ from psycopg2.extras import execute_values
 
 from strategy_math.sector_themes import TAXONOMY_VERSION, classify_asset, exchange_rank, is_etf_like
 from strategy_math.sector_thrust import RULE_VERSION, assess_market_checkpoint
-from strategy_math.historical_path import enrich_assets_with_historical_path
+from strategy_math.historical_path import enrich_assets_with_historical_path, historical_path_savepoint
 
 MARKET_CONFIG = {
     "IN": {
@@ -167,7 +167,7 @@ def _load_recent_articles(cur, _market: str, as_of_utc: datetime) -> list[dict]:
     ]
 
 
-def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) -> int:
+def _persist_run(conn, result: dict, started_at: float, baselines: list[dict]) -> int:
     market = result["market"]
     session_date = result["sessionDate"]
     with conn.cursor() as cur:
@@ -219,7 +219,7 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
                 result["ruleVersion"], result["taxonomyVersion"], result.get("curveVersion"),
                 result["status"], result.get("unverifiedReason"),
                 result["eligibleUniverseCount"], result["unclassifiedCount"],
-                duration_ms, json.dumps(result["summary"]),
+                0, json.dumps(result["summary"]),
             ),
         )
         run_id = int(cur.fetchone()[0])
@@ -246,7 +246,8 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
                         "horizon": 10,
                     })
             if member_items:
-                hist_map = enrich_assets_with_historical_path(conn, member_items, market=market)
+                with historical_path_savepoint(conn):
+                    hist_map = enrich_assets_with_historical_path(conn, member_items, market=market)
         except Exception as exc:
             print(f"[sector-thrust] historical path enrichment skipped: {exc}")
 
@@ -295,6 +296,10 @@ def _persist_run(conn, result: dict, duration_ms: int, baselines: list[dict]) ->
                     member_rows,
                     page_size=200,
                 )
+        cur.execute(
+            "update public.sector_thrust_runs set scan_duration_ms = %s where id = %s",
+            (int((time_mod.monotonic() - started_at) * 1000), run_id),
+        )
     conn.commit()
     return run_id
 
@@ -446,8 +451,8 @@ def run_live_or_eod(conn, market: str, mode: str, session_date_override: str | N
             "articles": articles,
             "assets": baselines,
         })
+        run_id = _persist_run(conn, result, t0, baselines)
         duration_ms = int((time_mod.monotonic() - t0) * 1000)
-        run_id = _persist_run(conn, result, duration_ms, baselines)
         s = result["summary"]
         print(
             f"[sector-thrust] {market} {mode} {session_date} run={run_id} status={result['status']} "

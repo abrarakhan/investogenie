@@ -134,7 +134,7 @@ def fetch_batch(
             out: dict[str, list[tuple]] = {}
             closes: dict[str, dict[date, float]] = {}
             if not isinstance(frame.columns, pd.MultiIndex):
-                if len(assets) == 1 and "Stock Splits" in frame:
+                if len(assets) == 1 and {"Stock Splits", "Close"}.issubset(frame.columns) and not frame["Close"].dropna().empty:
                     aid = assets[0].asset_id
                     out[aid] = split_rows(aid, frame["Stock Splits"], since)
                     if out[aid]:
@@ -145,7 +145,7 @@ def fetch_batch(
                 if symbol not in available:
                     continue
                 section = frame[symbol]
-                if "Stock Splits" not in section:
+                if not {"Stock Splits", "Close"}.issubset(section.columns) or section["Close"].dropna().empty:
                     continue
                 rows = split_rows(asset.asset_id, section["Stock Splits"].dropna(), since)
                 out[asset.asset_id] = rows
@@ -246,8 +246,10 @@ def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]
                and a.asset_class = 'STOCK'
                and a.is_active
                and a.corporate_actions_checked_at is null
+               and (a.corporate_actions_attempted_at is null
+                    or a.corporate_actions_attempted_at < now() - interval '1 day')
                and exists (select 1 from public.daily_ohlcv o where o.asset_id = a.id)
-             order by a.ticker asc
+             order by a.corporate_actions_attempted_at nulls first, a.ticker asc
              limit %s
             """,
             (exchange, limit + len(exclude_ids)),
@@ -256,19 +258,21 @@ def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]
         for aid, ticker in cur.fetchall():
             if aid in exclude_ids:
                 continue
-            out.append(Asset(asset_id=aid, ticker=ticker, previous_close=None, ledger_open=False))
+            out.append(Asset(asset_id=aid, ticker=ticker, previous_close=None))
             if len(out) >= limit:
                 break
         return out
 
 
-def mark_assets_checked(conn, asset_ids: list[str]) -> None:
-    if not asset_ids:
-        return
+def record_asset_attempts(conn, batch: list, found: dict) -> None:
     with conn.cursor() as cur:
         cur.execute(
-            "update public.assets set corporate_actions_checked_at = now() where id = any(%s::uuid[])",
-            (asset_ids,),
+            """update public.assets
+                  set corporate_actions_attempted_at = now(),
+                      corporate_actions_checked_at = case when id = any(%s::uuid[])
+                        then now() else corporate_actions_checked_at end
+                where id = any(%s::uuid[])""",
+            (list(found), [asset.asset_id for asset in batch]),
         )
     conn.commit()
 
@@ -282,10 +286,10 @@ def main() -> None:
     try:
         for exchange in exchanges:
             if args.scope == "full":
-                assets = load_assets(conn, exchange, args.limit, priority_only=False)
+                assets = load_assets(conn, exchange, args.limit, priority_only=False, include_breeze=True)
                 label = "active (full weekly)"
             else:
-                priority = load_assets(conn, exchange, args.limit, priority_only=True)
+                priority = load_assets(conn, exchange, args.limit, priority_only=True, include_breeze=True)
                 unchecked = load_unchecked_assets(
                     conn, exchange, max(0, args.unchecked_limit), {a.asset_id for a in priority}
                 )
@@ -296,7 +300,7 @@ def main() -> None:
                 batch = assets[start : start + args.batch_size]
                 batches += 1
                 fetched = fetch_batch(batch, exchange, max(1, args.retries), since, args.years)
-                if fetched is None:
+                if not fetched or not fetched[0]:
                     batches_failed += 1
                 else:
                     found, y_closes = fetched
@@ -305,9 +309,10 @@ def main() -> None:
                     rows = resolve_verdicts(conn, raw_rows, y_closes)
                     if not args.dry_run:
                         written += upsert(conn, rows)
-                        mark_assets_checked(conn, list(found.keys()))
                     for row in rows:
                         print(f"  {exchange} {row[0][:8]} ex={row[1]} ratio={row[2]} verdict={row[4]}")
+                if not args.dry_run:
+                    record_asset_attempts(conn, batch, fetched[0] if fetched else {})
                 if args.sleep > 0:
                     time.sleep(args.sleep)
     finally:

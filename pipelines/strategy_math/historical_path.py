@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import sys
+from contextlib import contextmanager
 from typing import Any
 
 UNEXPLAINED_SPLIT_DROPS_COUNT = 0
@@ -373,6 +374,20 @@ def compute_historical_path(
     }
 
 
+@contextmanager
+def historical_path_savepoint(conn):
+    """A failed optional query must leave the core scanner transaction usable."""
+    with conn.cursor() as cur:
+        cur.execute("savepoint historical_path")
+        try:
+            yield
+        except Exception:
+            cur.execute("rollback to savepoint historical_path")
+            raise
+        finally:
+            cur.execute("release savepoint historical_path")
+
+
 def enrich_assets_with_historical_path(
     conn,
     items: list[dict[str, Any]],
@@ -381,29 +396,31 @@ def enrich_assets_with_historical_path(
     """Batch-load completed daily bars and strictly filter each asset to its own cutoffDate."""
     if not items:
         return {}
-    ids = list({str(item["assetId"]) for item in items if item.get("assetId")})
-    cutoffs = [str(item["cutoffDate"])[:10] for item in items if item.get("cutoffDate")]
-    if not ids or not cutoffs:
+    cutoffs_by_asset = {
+        str(item["assetId"]): str(item["cutoffDate"])[:10]
+        for item in items if item.get("assetId") and item.get("cutoffDate")
+    }
+    if not cutoffs_by_asset:
         return {}
-    max_cutoff = max(cutoffs)
+    ids = list(cutoffs_by_asset)
     tick = 0.05 if market == "IN" else 0.01
 
     with conn.cursor() as cur:
         cur.execute(
             """
-            select asset_id::text, date::text, open::float, high::float, low::float, close::float,
-                   unadjusted_close::float
-              from (
-                select o.asset_id, o.date, o.open, o.high, o.low, o.close, o.unadjusted_close,
-                       row_number() over (partition by o.asset_id order by o.date desc) as rn
+            select requested.asset_id::text, bar.date::text, bar.open::float, bar.high::float,
+                   bar.low::float, bar.close::float, bar.unadjusted_close::float
+              from unnest(%s::uuid[], %s::date[]) as requested(asset_id, cutoff)
+              cross join lateral (
+                select o.date, o.open, o.high, o.low, o.close, o.unadjusted_close
                   from public.daily_ohlcv o
-                 where o.asset_id = any(%s::uuid[])
-                   and o.date < %s::date
-              ) ranked
-             where rn <= 600
-             order by asset_id, date asc
+                 where o.asset_id = requested.asset_id and o.date < requested.cutoff
+                 order by o.date desc
+                 limit 600
+              ) bar
+             order by requested.asset_id, bar.date
             """,
-            (ids, max_cutoff),
+            (ids, list(cutoffs_by_asset.values())),
         )
         grouped: dict[str, list[tuple[str, float, float, float, float]]] = {}
         unadj_by_asset_date: dict[tuple[str, str], float] = {}

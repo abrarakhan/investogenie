@@ -170,6 +170,7 @@ const requiredColumns = [
   ["corporate_actions", "bars_verdict"],
   ["corporate_actions", "bars_verdict_checked_at"],
   ["assets", "corporate_actions_checked_at"],
+  ["assets", "corporate_actions_attempted_at"],
   ["swing_trade_ledger", "first_stop_breached_at"],
   ["swing_trade_ledger", "first_stop_breach_price"],
   ["swing_trade_ledger", "first_stop_breach_source"],

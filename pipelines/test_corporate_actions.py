@@ -3,7 +3,12 @@ from datetime import date
 
 import pandas as pd
 
-from corporate_actions_sync import classify_action_verdict, split_rows
+from corporate_actions_sync import (
+    record_asset_attempts,
+    classify_action_verdict,
+    load_unchecked_assets,
+    split_rows,
+)
 from strategy_math.historical_path import apply_corporate_actions, compute_historical_path
 
 
@@ -196,6 +201,57 @@ class SplitRowsTests(unittest.TestCase):
         untouched, ambiguous2 = apply_corporate_actions(bars, [("2026-08-02", 1.05, "ADJUSTED")])
         self.assertFalse(ambiguous2)
         self.assertAlmostEqual(untouched[0][4], 105.0, places=2)
+
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self.rows = rows
+        self.executed = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+
+    def fetchall(self):
+        return self.rows
+
+
+class _FakeConn:
+    def __init__(self, rows):
+        self.cursor_obj = _FakeCursor(rows)
+
+    def cursor(self):
+        return self.cursor_obj
+
+
+class UncheckedAssetsTests(unittest.TestCase):
+    def test_builds_real_asset_objects_skips_excluded_and_honours_the_limit(self):
+        # Regression: this raised TypeError (Asset has no ledger_open) on every nightly run.
+        conn = _FakeConn([("a1", "AAA"), ("a2", "BBB"), ("a3", "CCC"), ("a4", "DDD")])
+        assets = load_unchecked_assets(conn, "NSE", 2, {"a2"})
+        self.assertEqual([(a.asset_id, a.ticker, a.previous_close) for a in assets], [("a1", "AAA", None), ("a3", "CCC", None)])
+        sql, params = conn.cursor_obj.executed[0]
+        self.assertIn("corporate_actions_checked_at is null", sql)
+        self.assertEqual(params, ("NSE", 3))  # limit + excluded count, so exclusions cannot shrink the batch
+
+    def test_zero_limit_does_no_query(self):
+        conn = _FakeConn([])
+        self.assertEqual(load_unchecked_assets(conn, "NSE", 0, set()), [])
+        self.assertEqual(conn.cursor_obj.executed, [])
+
+    def test_partial_batch_records_attempts_but_only_checks_answered_assets(self):
+        from types import SimpleNamespace
+
+        conn = _FakeConn([])
+        conn.commit = lambda: None
+        batch = [SimpleNamespace(asset_id=asset_id) for asset_id in ("x", "y", "z")]
+        record_asset_attempts(conn, batch, {"x": []})
+        self.assertEqual(conn.cursor_obj.executed[0][1], (["x"], ["x", "y", "z"]))
 
 
 if __name__ == "__main__":

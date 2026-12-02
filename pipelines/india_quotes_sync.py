@@ -52,8 +52,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_assets(conn, exchange: str, limit: int | None, priority_only: bool = False) -> list[Asset]:
-    params: list[object] = [exchange, priority_only, exchange]
+def load_assets(conn, exchange: str, limit: int | None, priority_only: bool = False,
+                *, include_breeze: bool = False, before_session: date | None = None) -> list[Asset]:
+    params: list[object] = [before_session, before_session, exchange, priority_only, exchange, include_breeze]
     limit_sql = ""
     if limit is not None:
         params.append(max(1, limit))
@@ -74,7 +75,7 @@ def load_assets(conn, exchange: str, limit: int | None, priority_only: bool = Fa
               left join lateral (
                 select o.close
                   from public.daily_ohlcv o
-                 where o.asset_id=a.id
+                 where o.asset_id=a.id and (%s::date is null or o.date < %s::date)
                  order by o.date desc
                  limit 1
               ) latest on true
@@ -119,10 +120,10 @@ def load_assets(conn, exchange: str, limit: int | None, priority_only: bool = Fa
                     order by s.score desc,s.ticker limit 120
                  )
                )
-               and not (
-                 q.source='BREEZE_LIVE'
+               and (%s or not (
+                 coalesce(q.source, '')='BREEZE_LIVE'
                  and q.as_of::date=(now() at time zone 'Asia/Kolkata')::date
-               )
+               ))
              order by ledger_open desc,(priority.last_seen_at is not null) desc,
                       priority.last_seen_at desc nulls last,(signal.score is not null) desc,
                       signal.score desc nulls last,a.ticker
@@ -171,7 +172,7 @@ def quote_from_section(section: pd.DataFrame, previous_close: float | None, toda
     return Quote(price, change_pct, as_of, open_price, high_price, low_price, volume)
 
 
-def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date) -> dict[str, Quote]:
+def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date, *, post_close: bool = False) -> dict[str, Quote]:
     symbols = [f"{asset.ticker}.{SUFFIX[exchange]}" for asset in assets]
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
@@ -179,7 +180,7 @@ def fetch_batch(assets: list[Asset], exchange: str, retries: int, today: date) -
             frame = yf.download(
                 tickers=symbols,
                 period="1d",
-                interval="5m",
+                interval="1d" if post_close else "5m",
                 group_by="ticker",
                 auto_adjust=False,
                 actions=False,
@@ -230,14 +231,17 @@ def latest_quotes_guard_sql(post_close: bool = False, max_breeze_deviation: floa
     if post_close:
         limit = float(POST_CLOSE_MAX_BREEZE_DEVIATION if max_breeze_deviation is None else max_breeze_deviation)
         return f"""
-            where coalesce(public.latest_quotes.source, '') not like '%%BHAVCOPY%%'
-              and coalesce(public.latest_quotes.source, '') not like '%%EOD%%'
-              and not (
+            where (
+                public.latest_quotes.as_of = excluded.as_of
+                and (coalesce(public.latest_quotes.source, '') like '%%BHAVCOPY%%'
+                  or coalesce(public.latest_quotes.source, '') like '%%EOD%%')
+              ) is not true
+              and (
                 public.latest_quotes.source='BREEZE_LIVE'
                 and public.latest_quotes.as_of::date=(now() at time zone 'Asia/Kolkata')::date
                 and public.latest_quotes.price > 0
                 and abs(excluded.price / public.latest_quotes.price - 1) > {limit!r}
-              )
+              ) is not true
         """
     return """
             where not (
@@ -388,6 +392,21 @@ def sync_nifty_history(conn, dry_run: bool) -> int:
     return len(payload)
 
 
+# Permit a modest unavailable tail without treating an empty refresh as success.
+POST_CLOSE_MIN_COVERAGE = 0.80
+
+
+def post_close_coverage(conn, assets: list[Asset], session_date: date) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            """select count(*) from public.latest_quotes
+                where asset_id = any(%s::uuid[]) and as_of = %s and price > 0
+                  and source in ('YAHOO_FINANCE_POST_CLOSE', 'NSE_BHAVCOPY', 'BSE_BHAVCOPY')""",
+            ([asset.asset_id for asset in assets], session_date),
+        )
+        return int(cur.fetchone()[0])
+
+
 def main() -> None:
     args = parse_args()
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -396,8 +415,12 @@ def main() -> None:
         exchanges = ["NSE", "BSE"] if args.exchange == "ALL" else [args.exchange]
         benchmark_rows = sync_nifty_history(conn, args.dry_run) if "NSE" in exchanges else 0
         print(f"Nifty market-regime history: {benchmark_rows} session(s) refreshed.")
+        post_close_counts = []
         for exchange in exchanges:
-            assets = load_assets(conn, exchange, args.limit, args.priority_only)
+            assets = load_assets(
+                conn, exchange, args.limit, args.priority_only,
+                include_breeze=args.post_close, before_session=today if args.post_close else None,
+            )
             batch_size = max(1, args.batch_size)
             resolved_count = 0
             written = 0
@@ -405,7 +428,7 @@ def main() -> None:
             print(f"Refreshing live quotes and OHLCV for {len(assets)} {scope} {exchange} stocks.")
             for start in range(0, len(assets), batch_size):
                 batch = assets[start : start + batch_size]
-                resolved = fetch_batch(batch, exchange, max(1, args.retries), today)
+                resolved = fetch_batch(batch, exchange, max(1, args.retries), today, post_close=args.post_close)
                 source_label = "YAHOO_FINANCE_POST_CLOSE" if args.post_close else "YAHOO_FINANCE_LIVE"
                 rows = [
                     (
@@ -424,6 +447,15 @@ def main() -> None:
                 f"India live sync complete: exchange={exchange} "
                 f"assets={len(assets)} resolved={resolved_count} written={written}"
             )
+            if args.post_close and assets and not args.dry_run:
+                covered = post_close_coverage(conn, assets, today)
+                post_close_counts.append((exchange, covered, len(assets)))
+                print(f"[post-close] {exchange} current close coverage: {covered}/{len(assets)}")
+        if args.post_close and not args.dry_run:
+            if not post_close_counts or any(
+                covered / total < POST_CLOSE_MIN_COVERAGE for _, covered, total in post_close_counts
+            ):
+                raise SystemExit("Post-close quote coverage below 80%; recovery remains pending")
     finally:
         conn.close()
 
