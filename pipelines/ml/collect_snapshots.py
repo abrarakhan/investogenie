@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from decimal import Decimal
 
 import psycopg2
@@ -113,6 +114,11 @@ def load_point_in_time_news_features(cur, market: str, asset_id: str, data_cutof
     return defaults
 
 
+def should_fail(written: int, skipped: int, invalid: int) -> bool:
+    """Fail only when nothing was usable; a few unusable candidates must not block labeling."""
+    return invalid > 0 and written + skipped == 0
+
+
 def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple[int, int, int]:
     written = skipped = invalid = 0
     with conn.cursor() as cur:
@@ -122,8 +128,13 @@ def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple
             bars = load_bars(cur, str(snapshot["asset_id"]), market_date)
             try:
                 features = build_feature_vector(bars, metrics)
-            except (ArithmeticError, ValueError):
+            except (ArithmeticError, ValueError) as exc:
                 invalid += 1
+                print(
+                    f"[ml-snapshots] unusable candidate asset={snapshot['asset_id']} "
+                    f"bars={len(bars)}: {exc}",
+                    file=sys.stderr,
+                )
                 continue
             features.update(load_point_in_time_news_features(cur, market, str(snapshot["asset_id"]), snapshot["data_cutoff"], market_date))
             average_value = metrics.get("averageTradedValue20")
@@ -173,7 +184,7 @@ def main() -> None:
             cur.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"ml-snapshot:{args.scheduler_run_id}",))
         written, skipped, invalid = collect(conn, args.scheduler_run_id, args.market, args.market_date)
     print(json.dumps({"written": written, "skipped": skipped, "invalid": invalid}, sort_keys=True))
-    if invalid:
+    if should_fail(written, skipped, invalid):
         raise SystemExit(1)
 
 

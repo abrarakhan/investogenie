@@ -33,3 +33,17 @@ class FeatureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CollectorExitTests(unittest.TestCase):
+    def test_fails_only_when_nothing_usable(self):
+        import pathlib
+        import sys
+
+        sys.path.insert(0, str(pathlib.Path(__file__).parent / "ml"))
+        from collect_snapshots import should_fail
+
+        self.assertTrue(should_fail(0, 0, 5))      # every candidate unusable
+        self.assertFalse(should_fail(0, 350, 5))   # already captured, a few unusable
+        self.assertFalse(should_fail(10, 0, 5))
+        self.assertFalse(should_fail(0, 0, 0))
