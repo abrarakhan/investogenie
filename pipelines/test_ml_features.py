@@ -44,6 +44,7 @@ class CollectorExitTests(unittest.TestCase):
         from collect_snapshots import should_fail
 
         self.assertTrue(should_fail(0, 0, 5))      # every candidate unusable
+        self.assertTrue(should_fail(5, 0, 10))     # majority unusable (systemic failure)
         self.assertFalse(should_fail(0, 350, 5))   # already captured, a few unusable
         self.assertFalse(should_fail(10, 0, 5))
         self.assertFalse(should_fail(0, 0, 0))

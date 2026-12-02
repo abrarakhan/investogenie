@@ -115,8 +115,8 @@ def load_point_in_time_news_features(cur, market: str, asset_id: str, data_cutof
 
 
 def should_fail(written: int, skipped: int, invalid: int) -> bool:
-    """Fail only when nothing was usable; a few unusable candidates must not block labeling."""
-    return invalid > 0 and written + skipped == 0
+    """Fail when nothing was usable or more than half of candidates failed validation."""
+    return invalid > 0 and invalid > written + skipped
 
 
 def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple[int, int, int]:

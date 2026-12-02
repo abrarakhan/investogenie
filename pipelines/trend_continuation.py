@@ -1554,6 +1554,7 @@ def main() -> None:
                 hist_items = [
                     {
                         "assetId": row[0],
+                        "ticker": row[1],
                         "cutoffDate": row[3],
                         "currentPrice": row[21],
                         "atr": row[10].get("atr14"),
