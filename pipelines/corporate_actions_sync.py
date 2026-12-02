@@ -311,8 +311,8 @@ def main() -> None:
                         written += upsert(conn, rows)
                     for row in rows:
                         print(f"  {exchange} {row[0][:8]} ex={row[1]} ratio={row[2]} verdict={row[4]}")
-                if not args.dry_run:
-                    record_asset_attempts(conn, batch, fetched[0] if fetched else {})
+                if not args.dry_run and fetched is not None:
+                    record_asset_attempts(conn, batch, fetched[0])
                 if args.sleep > 0:
                     time.sleep(args.sleep)
     finally:

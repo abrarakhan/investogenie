@@ -396,10 +396,15 @@ def enrich_assets_with_historical_path(
     """Batch-load completed daily bars and strictly filter each asset to its own cutoffDate."""
     if not items:
         return {}
-    cutoffs_by_asset = {
-        str(item["assetId"]): str(item["cutoffDate"])[:10]
-        for item in items if item.get("assetId") and item.get("cutoffDate")
-    }
+    cutoffs_by_asset: dict[str, str] = {}
+    for item in items:
+        aid = item.get("assetId")
+        cutoff = item.get("cutoffDate")
+        if aid and cutoff:
+            key = str(aid)
+            val = str(cutoff)[:10]
+            if key not in cutoffs_by_asset or val > cutoffs_by_asset[key]:
+                cutoffs_by_asset[key] = val
     if not cutoffs_by_asset:
         return {}
     ids = list(cutoffs_by_asset)

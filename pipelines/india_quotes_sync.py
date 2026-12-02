@@ -312,11 +312,17 @@ def upsert_market_data(conn, rows: list[tuple], post_close: bool = False) -> int
               close=excluded.close,
               volume=excluded.volume,
               source=excluded.source
-            where coalesce(public.daily_ohlcv.source, '') not like 'BREEZE_%%'
-               or public.daily_ohlcv.open is null or public.daily_ohlcv.open <= 0
-               or public.daily_ohlcv.high is null or public.daily_ohlcv.high <= 0
-               or public.daily_ohlcv.low is null or public.daily_ohlcv.low <= 0
-               or public.daily_ohlcv.close is null or public.daily_ohlcv.close <= 0
+            where (
+                coalesce(public.daily_ohlcv.source, '') not like '%%BHAVCOPY%%'
+                and coalesce(public.daily_ohlcv.source, '') not like '%%EOD%%'
+              )
+              and (
+                coalesce(public.daily_ohlcv.source, '') not like 'BREEZE_%%'
+                or public.daily_ohlcv.open is null or public.daily_ohlcv.open <= 0
+                or public.daily_ohlcv.high is null or public.daily_ohlcv.high <= 0
+                or public.daily_ohlcv.low is null or public.daily_ohlcv.low <= 0
+                or public.daily_ohlcv.close is null or public.daily_ohlcv.close <= 0
+              )
             """,
             [
                 (asset_id, as_of, open_price, high, low, price, volume, "YAHOO_FINANCE_LIVE")
@@ -380,11 +386,17 @@ def sync_nifty_history(conn, dry_run: bool) -> int:
             on conflict (asset_id,date) do update set
               open=excluded.open,high=excluded.high,low=excluded.low,
               close=excluded.close,volume=excluded.volume,source=excluded.source
-            where coalesce(public.daily_ohlcv.source, '') not like 'BREEZE_%%'
-               or public.daily_ohlcv.open is null or public.daily_ohlcv.open <= 0
-               or public.daily_ohlcv.high is null or public.daily_ohlcv.high <= 0
-               or public.daily_ohlcv.low is null or public.daily_ohlcv.low <= 0
-               or public.daily_ohlcv.close is null or public.daily_ohlcv.close <= 0
+            where (
+                coalesce(public.daily_ohlcv.source, '') not like '%%BHAVCOPY%%'
+                and coalesce(public.daily_ohlcv.source, '') not like '%%EOD%%'
+              )
+              and (
+                coalesce(public.daily_ohlcv.source, '') not like 'BREEZE_%%'
+                or public.daily_ohlcv.open is null or public.daily_ohlcv.open <= 0
+                or public.daily_ohlcv.high is null or public.daily_ohlcv.high <= 0
+                or public.daily_ohlcv.low is null or public.daily_ohlcv.low <= 0
+                or public.daily_ohlcv.close is null or public.daily_ohlcv.close <= 0
+              )
             """,
             [(*row, "YAHOO_FINANCE_LIVE") for row in payload],
         )
@@ -401,10 +413,37 @@ def post_close_coverage(conn, assets: list[Asset], session_date: date) -> int:
         cur.execute(
             """select count(*) from public.latest_quotes
                 where asset_id = any(%s::uuid[]) and as_of = %s and price > 0
-                  and source in ('YAHOO_FINANCE_POST_CLOSE', 'NSE_BHAVCOPY', 'BSE_BHAVCOPY')""",
+                  and (
+                    source in ('YAHOO_FINANCE_POST_CLOSE', 'NSE_BHAVCOPY', 'BSE_BHAVCOPY')
+                    or coalesce(source, '') like '%%BHAVCOPY%%'
+                    or coalesce(source, '') like '%%EOD%%'
+                  )""",
             ([asset.asset_id for asset in assets], session_date),
         )
         return int(cur.fetchone()[0])
+
+
+def post_close_coverage_ok(
+    counts: list[tuple[str, int, int]],
+    min_coverage: float = POST_CLOSE_MIN_COVERAGE,
+) -> bool:
+    """Require >= min_coverage overall, plus >= min_coverage on NSE when present.
+
+    BSE (.BO) priority tickers are a smaller, flakier subset on Yahoo Finance; a small
+    BSE tail below 80% should not block EOD trade recovery when NSE and overall coverage
+    are healthy.
+    """
+    valid = [(ex, covered, total) for ex, covered, total in counts if total > 0]
+    if not valid:
+        return False
+    total_covered = sum(covered for _, covered, _ in valid)
+    total_assets = sum(total for _, _, total in valid)
+    if total_covered / total_assets < min_coverage:
+        return False
+    for ex, covered, total in valid:
+        if ex == "NSE" and covered / total < min_coverage:
+            return False
+    return True
 
 
 def main() -> None:
@@ -452,9 +491,7 @@ def main() -> None:
                 post_close_counts.append((exchange, covered, len(assets)))
                 print(f"[post-close] {exchange} current close coverage: {covered}/{len(assets)}")
         if args.post_close and not args.dry_run:
-            if not post_close_counts or any(
-                covered / total < POST_CLOSE_MIN_COVERAGE for _, covered, total in post_close_counts
-            ):
+            if not post_close_coverage_ok(post_close_counts):
                 raise SystemExit("Post-close quote coverage below 80%; recovery remains pending")
     finally:
         conn.close()

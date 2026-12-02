@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from india_quotes_sync import load_assets
+from india_quotes_sync import load_assets, post_close_coverage_ok
 
 
 class _Cursor:
@@ -57,6 +57,12 @@ class IndiaQuotePriorityTests(unittest.TestCase):
         self.assertIn("and (%s or not (", connection.last_cursor.sql)
         self.assertIn("o.date < %s::date", connection.last_cursor.sql)
         self.assertEqual(connection.last_cursor.params, [session, session, "NSE", True, "NSE", True])
+
+    def test_post_close_coverage_ok_allows_small_bse_tail_when_nse_and_overall_pass(self) -> None:
+        self.assertTrue(post_close_coverage_ok([("NSE", 950, 1000), ("BSE", 35, 50)]))
+        self.assertFalse(post_close_coverage_ok([("NSE", 750, 1000), ("BSE", 50, 50)]))
+        self.assertFalse(post_close_coverage_ok([("BSE", 35, 50)]))
+        self.assertFalse(post_close_coverage_ok([]))
 
 
 if __name__ == "__main__":
