@@ -230,8 +230,15 @@ def upsert(conn, rows: list[tuple]) -> int:
     return len(rows)
 
 
+SUSPECT_LOOKBACK_DAYS = 400
+SUSPECT_DROP_RATIO = 0.55  # matches the engine's split-drop heuristic
+
+
 def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]) -> list:
-    """Load active stocks on `exchange` whose corporate actions have never been checked."""
+    """Load active stocks on `exchange` whose corporate actions have never been checked.
+
+    Stocks with a recent unexplained one-day drop (probable split/bonus) come first, so a fresh
+    event is not left waiting behind a fixed alphabetical catch-up."""
     if limit <= 0:
         return []
     from india_quotes_sync import Asset
@@ -239,20 +246,40 @@ def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]
     with conn.cursor() as cur:
         cur.execute(
             """
-            select a.id::text, a.ticker
-              from public.assets a
-             where a.country = 'IN'
-               and a.exchange = %s
-               and a.asset_class = 'STOCK'
-               and a.is_active
-               and a.corporate_actions_checked_at is null
-               and (a.corporate_actions_attempted_at is null
-                    or a.corporate_actions_attempted_at < now() - interval '1 day')
-               and exists (select 1 from public.daily_ohlcv o where o.asset_id = a.id)
-             order by a.corporate_actions_attempted_at nulls first, a.ticker asc
+            with unchecked as (
+              select a.id, a.ticker, a.corporate_actions_attempted_at as attempted_at
+                from public.assets a
+               where a.country = 'IN'
+                 and a.exchange = %s
+                 and a.asset_class = 'STOCK'
+                 and a.is_active
+                 and a.corporate_actions_checked_at is null
+                 and (a.corporate_actions_attempted_at is null
+                      or a.corporate_actions_attempted_at < now() - interval '1 day')
+                 and exists (select 1 from public.daily_ohlcv o where o.asset_id = a.id)
+            ), moves as (
+              select o.asset_id, o.date,
+                     o.close / nullif(lag(o.close) over (partition by o.asset_id order by o.date), 0) as ratio
+                from public.daily_ohlcv o
+                join unchecked u on u.id = o.asset_id
+               where o.date >= current_date - %s::int
+            ), suspect as (
+              -- one-day drops of 45%%+ that no stored action explains: probable splits/bonuses
+              select distinct m.asset_id
+                from moves m
+               where m.ratio <= %s
+                 and not exists (
+                   select 1 from public.corporate_actions c
+                    where c.asset_id = m.asset_id
+                      and c.ex_date between m.date - 5 and m.date + 5)
+            )
+            select u.id::text, u.ticker
+              from unchecked u
+              left join suspect s on s.asset_id = u.id
+             order by (s.asset_id is not null) desc, u.attempted_at nulls first, u.ticker asc
              limit %s
             """,
-            (exchange, limit + len(exclude_ids)),
+            (exchange, SUSPECT_LOOKBACK_DAYS, SUSPECT_DROP_RATIO, limit + len(exclude_ids)),
         )
         out = []
         for aid, ticker in cur.fetchall():

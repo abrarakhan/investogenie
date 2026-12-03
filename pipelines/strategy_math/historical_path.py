@@ -13,9 +13,11 @@ from __future__ import annotations
 import math
 import sys
 from contextlib import contextmanager
+from datetime import date
 from typing import Any
 
 UNEXPLAINED_SPLIT_DROPS_COUNT = 0
+STALE_VERDICTS_COUNT = 0
 
 
 def _true_range(bar: tuple[str, float, float, float, float], previous_close: float) -> float:
@@ -94,11 +96,28 @@ ACTION_DECISIVE_MARGIN = 0.03  # the two hypotheses must differ by at least this
 ACTION_MAX_LOG_DISTANCE = 0.15  # the winning hypothesis must fit the observed ex-date move this well
 
 
+def _price_evidence(bars, index: int, post_ref: float, ratio: float) -> str | None:
+    """Decisive price-only reading of an ex-date: 'UNADJUSTED', 'ADJUSTED', or None if unclear."""
+    if abs(math.log(ratio)) < ACTION_MIN_RATIO_LOG:
+        return None  # small ratios are indistinguishable from an ordinary ex-date move
+    prior_close = bars[index - 1][4]
+    if prior_close <= 0 or post_ref <= 0:
+        return None
+    observed = post_ref / prior_close
+    dist_unadjusted = abs(math.log(observed * ratio))
+    dist_adjusted = abs(math.log(observed))
+    best = min(dist_unadjusted, dist_adjusted)
+    if abs(dist_unadjusted - dist_adjusted) < ACTION_DECISIVE_MARGIN or best > ACTION_MAX_LOG_DISTANCE:
+        return None
+    return "UNADJUSTED" if dist_unadjusted < dist_adjusted else "ADJUSTED"
+
+
 def apply_corporate_actions(
     bars: list[tuple[str, float, float, float, float]],
     actions: list[tuple] | None,
     current_price: float | None = None,
     as_of: str | None = None,
+    label: str | None = None,
 ) -> tuple[list[tuple[str, float, float, float, float]], bool]:
     """Put bars on one price scale using known share-count changes.
 
@@ -109,6 +128,7 @@ def apply_corporate_actions(
     - 'ADJUSTED'   -> leave earlier bars untouched (never double-adjust)
     Otherwise, falls back to the price-only ex-date discontinuity check.
     """
+    global STALE_VERDICTS_COUNT
     if not bars or not actions:
         return list(bars), False
     factors = [1.0] * len(bars)
@@ -131,13 +151,22 @@ def apply_corporate_actions(
         else:
             post_ref = bars[index][1] if bars[index][1] > 0 else bars[index][4]
 
-        # Stored cross-feed verdict is decisive even for small bonus ratios (< 1.16x)
-        if verdict == "ADJUSTED":
-            continue
-        if verdict == "UNADJUSTED":
-            for j in range(index):
-                factors[j] /= ratio
-            continue
+        # Stored cross-feed verdict is decisive even for small bonus ratios (< 1.16x), unless
+        # the bars now contradict it decisively (history rebuilt since the verdict was stored).
+        if verdict in ("ADJUSTED", "UNADJUSTED"):
+            evidence = _price_evidence(bars, index, post_ref, ratio)
+            if evidence is None or evidence == verdict:
+                if verdict == "UNADJUSTED":
+                    for j in range(index):
+                        factors[j] /= ratio
+                continue
+            STALE_VERDICTS_COUNT += 1
+            print(
+                f"[historical-path] stale_verdict count={STALE_VERDICTS_COUNT} asset={label or 'unknown'} "
+                f"ex={ex} ratio={ratio} stored={verdict} price_evidence={evidence}",
+                file=sys.stderr,
+            )
+            verdict = None  # fall through to the price-only rule below
 
         if abs(math.log(ratio)) < ACTION_MIN_RATIO_LOG:
             continue
@@ -160,6 +189,20 @@ def apply_corporate_actions(
     return [
         (dt, o * f, h * f, l * f, c * f) for (dt, o, h, l, c), f in zip(bars, factors)
     ], ambiguous
+
+
+def _nearest_action_hint(jump_date, actions: list[tuple] | None) -> str | None:
+    """Describe the stored action closest to an unexplained drop, flagging likely mis-dated ones."""
+    if not actions:
+        return None
+    try:
+        jd = date.fromisoformat(str(jump_date)[:10])
+        best = min(actions, key=lambda a: abs((date.fromisoformat(str(a[0])[:10]) - jd).days))
+        offset = (date.fromisoformat(str(best[0])[:10]) - jd).days
+    except (ValueError, TypeError):
+        return None
+    note = " possibly_misdated" if abs(offset) > 5 else ""
+    return f"{str(best[0])[:10]} ratio={best[1]} offset={offset}d{note}"
 
 
 def load_corporate_actions(cur, asset_ids: list[str]) -> dict[str, list[tuple[str, float, str | None]]]:
@@ -218,7 +261,9 @@ def compute_historical_path(
     orig_last_close = bars[-1][4]
     # Known splits/bonuses first (exact, evidence-checked); the price-jump heuristic below only
     # catches what is left, e.g. a large split missing from the corporate-actions table.
-    bars, actions_ambiguous = apply_corporate_actions(bars, actions, current_price=current_price, as_of=as_of)
+    bars, actions_ambiguous = apply_corporate_actions(
+        bars, actions, current_price=current_price, as_of=as_of, label=asset_label
+    )
     if actions_ambiguous:
         return {**empty, "withheldReason": "corporate_action_ambiguous"}
 
@@ -226,9 +271,11 @@ def compute_historical_path(
     if heuristic_jumps:
         UNEXPLAINED_SPLIT_DROPS_COUNT += len(heuristic_jumps)
         tag = asset_label or "unknown"
+        hints = [h for h in (_nearest_action_hint(d, actions) for d, _ in heuristic_jumps) if h]
         print(
             f"[historical-path] unexplained_split_drop count={UNEXPLAINED_SPLIT_DROPS_COUNT} "
-            f"asset={tag} jumps={heuristic_jumps} (no matching corporate_actions row)",
+            f"asset={tag} jumps={heuristic_jumps} (no matching corporate_actions row)"
+            + (f" nearest_action={hints}" if hints else ""),
             file=sys.stderr,
         )
     last_bar_rescaled = orig_last_close > 0 and abs((norm_bars[-1][4] / orig_last_close) - 1.0) > 1e-6

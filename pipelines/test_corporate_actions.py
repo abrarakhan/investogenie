@@ -237,7 +237,8 @@ class UncheckedAssetsTests(unittest.TestCase):
         self.assertEqual([(a.asset_id, a.ticker, a.previous_close) for a in assets], [("a1", "AAA", None), ("a3", "CCC", None)])
         sql, params = conn.cursor_obj.executed[0]
         self.assertIn("corporate_actions_checked_at is null", sql)
-        self.assertEqual(params, ("NSE", 3))  # limit + excluded count, so exclusions cannot shrink the batch
+        self.assertEqual(params[0], "NSE")
+        self.assertEqual(params[-1], 3)  # limit + excluded count, so exclusions cannot shrink the batch
 
     def test_zero_limit_does_no_query(self):
         conn = _FakeConn([])
@@ -256,3 +257,53 @@ class UncheckedAssetsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StaleVerdictTests(unittest.TestCase):
+    @staticmethod
+    def _bars(pre, post, n=30):
+        days = [f"2026-01-{d:02d}" for d in range(1, n + 1)]
+        out = []
+        for i, d in enumerate(days):
+            px = pre if i < 15 else post
+            out.append((d, px, px * 1.01, px * 0.99, px))
+        return out
+
+    def test_unadjusted_verdict_contradicted_by_flat_bars_is_not_applied(self):
+        # Verdict says "still carries the drop", but bars show no drop at the 2:1 ex-date:
+        # the history was rebuilt since. Dividing again would halve the pre-split history.
+        bars = self._bars(100.0, 100.0)
+        out, ambiguous = apply_corporate_actions(bars, [("2026-01-16", 2.0, "UNADJUSTED")])
+        self.assertFalse(ambiguous)
+        self.assertEqual(out[0][4], 100.0)
+
+    def test_adjusted_verdict_contradicted_by_a_real_drop_is_overridden(self):
+        bars = self._bars(100.0, 50.0)
+        out, _ = apply_corporate_actions(bars, [("2026-01-16", 2.0, "ADJUSTED")])
+        self.assertAlmostEqual(out[0][4], 50.0)
+
+    def test_consistent_verdicts_are_unchanged(self):
+        out, _ = apply_corporate_actions(self._bars(100.0, 50.0), [("2026-01-16", 2.0, "UNADJUSTED")])
+        self.assertAlmostEqual(out[0][4], 50.0)
+        out, _ = apply_corporate_actions(self._bars(100.0, 100.0), [("2026-01-16", 2.0, "ADJUSTED")])
+        self.assertEqual(out[0][4], 100.0)
+
+    def test_small_ratio_verdict_is_trusted_without_price_evidence(self):
+        # 1.05x is within noise: the stored verdict must still decide.
+        out, _ = apply_corporate_actions(self._bars(105.0, 100.0), [("2026-01-16", 1.05, "UNADJUSTED")])
+        self.assertAlmostEqual(out[0][4], 100.0)
+
+
+class MisdatedActionHintTests(unittest.TestCase):
+    def test_flags_action_far_from_the_drop(self):
+        from strategy_math.historical_path import _nearest_action_hint
+
+        hint = _nearest_action_hint("2025-01-01", [("2025-07-04", 2.0, "ADJUSTED")])
+        self.assertIn("possibly_misdated", hint)
+        self.assertIn("offset=184d", hint)
+
+    def test_close_action_is_not_flagged_and_none_is_handled(self):
+        from strategy_math.historical_path import _nearest_action_hint
+
+        self.assertNotIn("possibly_misdated", _nearest_action_hint("2025-01-01", [("2025-01-03", 2.0, None)]))
+        self.assertIsNone(_nearest_action_hint("2025-01-01", None))
