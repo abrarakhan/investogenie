@@ -272,14 +272,25 @@ def load_unchecked_assets(conn, exchange: str, limit: int, exclude_ids: set[str]
                    select 1 from public.corporate_actions c
                     where c.asset_id = m.asset_id
                       and c.ex_date between m.date - 5 and m.date + 5)
+            ), needs_verdict as (
+              -- recent actions with bars on both sides of the ex-date but no stored verdict yet
+              select distinct c.asset_id
+                from public.corporate_actions c
+                join unchecked u on u.id = c.asset_id
+               where c.bars_verdict is null
+                 and c.ex_date >= current_date - %s::int
+                 and exists (select 1 from public.daily_ohlcv o
+                              where o.asset_id = c.asset_id and o.date < c.ex_date)
             )
             select u.id::text, u.ticker
               from unchecked u
               left join suspect s on s.asset_id = u.id
-             order by (s.asset_id is not null) desc, u.attempted_at nulls first, u.ticker asc
+              left join needs_verdict nv on nv.asset_id = u.id
+             order by (s.asset_id is not null or nv.asset_id is not null) desc,
+                      u.attempted_at nulls first, u.ticker asc
              limit %s
             """,
-            (exchange, SUSPECT_LOOKBACK_DAYS, SUSPECT_DROP_RATIO, limit + len(exclude_ids)),
+            (exchange, SUSPECT_LOOKBACK_DAYS, SUSPECT_DROP_RATIO, SUSPECT_LOOKBACK_DAYS, limit + len(exclude_ids)),
         )
         out = []
         for aid, ticker in cur.fetchall():
