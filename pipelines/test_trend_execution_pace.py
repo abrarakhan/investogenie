@@ -78,8 +78,8 @@ class RequiredPace(unittest.TestCase):
         self.assertLess(VDU_PAUSE_MIN_TOD_RVOL, STAIR_STEP_MIN_TOD_RVOL)
         self.assertLess(STAIR_STEP_MIN_TOD_RVOL, IMPULSE_MIN_TOD_RVOL)
 
-    def test_the_confirmation_window_opens_an_hour_into_the_session(self):
-        self.assertEqual(CONFIRMATION_MINUTE, 60)
+    def test_the_confirmation_window_opens_thirty_minutes_into_the_session(self):
+        self.assertEqual(CONFIRMATION_MINUTE, 30)
 
 
 class BreakoutLevel(unittest.TestCase):

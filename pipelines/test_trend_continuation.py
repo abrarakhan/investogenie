@@ -176,14 +176,14 @@ class DayTwoBreakoutTests(unittest.TestCase):
         self.assertLess(result["stop"], 100.75)  # below the 20-session high it broke
         self.assertAlmostEqual(result["target"] - result["entry"], 2 * (result["entry"] - result["stop"]))
 
-    def test_day_two_waits_for_the_first_hour_then_paces_volume(self):
-        # 30% of a normal session's volume after one hour is ahead of the usual 25% pace.
-        confirm = Bar("2026-10-30", 104.0, 104.6, 103.4, 104.3, 30_000)
-        early = assess_trend_continuation(range_base() + [IGNITION, confirm], session_minutes=40)
+    def test_day_two_waits_for_the_opening_window_then_paces_volume(self):
+        # 20% of a normal session's volume after 30 minutes is ahead of the usual 15% pace.
+        confirm = Bar("2026-10-30", 104.0, 104.6, 103.4, 104.3, 20_000)
+        early = assess_trend_continuation(range_base() + [IGNITION, confirm], session_minutes=20)
         self.assertEqual(early["status"], "IMPULSE_DETECTED")
-        after_hour = assess_trend_continuation(range_base() + [IGNITION, confirm], session_minutes=60)
-        self.assertEqual(after_hour["status"], "TREND_CONTINUATION_READY")
-        self.assertGreaterEqual(after_hour["metrics"]["day_two_volume_ratio"], 1.0)
+        after_window = assess_trend_continuation(range_base() + [IGNITION, confirm], session_minutes=30)
+        self.assertEqual(after_window["status"], "TREND_CONTINUATION_READY")
+        self.assertGreaterEqual(after_window["metrics"]["day_two_volume_ratio"], 1.0)
 
     def test_failed_follow_through_is_not_an_early_breakout(self):
         failed = Bar("2026-10-30", 103.5, 103.6, 99.5, 100.5, 200_000)
@@ -289,10 +289,13 @@ class DayTwoStaircaseEntryTests(unittest.TestCase):
             self.assertFalse(result["ready"], text)
             self.assertTrue(any(text in reason for reason in result["reasons"]), text)
 
-    def test_staircase_waits_for_the_first_hour(self):
-        early = assess_trend_continuation(staircase_series(), session_minutes=45, context=STRONG)
+    def test_staircase_waits_for_the_opening_window(self):
+        early = assess_trend_continuation(staircase_series(), session_minutes=20, context=STRONG)
         self.assertFalse(early["ready"])
-        self.assertTrue(any("first hour" in reason for reason in early["reasons"]))
+        self.assertNotEqual(early["metrics"].get("setup"), "DAY_TWO_STAIRCASE")
+        after_window = assess_trend_continuation(staircase_series(), session_minutes=30, context=STRONG)
+        self.assertTrue(after_window["ready"])
+        self.assertEqual(after_window["metrics"].get("setup"), "DAY_TWO_STAIRCASE")
 
     def test_falling_market_withholds_a_day_two_breakout(self):
         confirm = Bar("2026-10-30", 104.0, 104.8, 103.0, 104.2, 120_000)

@@ -7,10 +7,10 @@ from .armed_swing import expected_volume_share, valid_session_volume_curve
 
 BLACKOUT_SESSIONS = 3
 
-# The confirmation window opens at 10:15 IST, an hour into the session. Before that a
+# The confirmation window opens at 09:45 IST, 30 minutes into the session. Before that a
 # volume pace reading is mostly noise: the opening auction and the first minutes carry a
 # disproportionate share of the day's volume, so any stock looks fast.
-CONFIRMATION_MINUTE = 60
+CONFIRMATION_MINUTE = 30
 SESSION_MINUTES = 375  # 09:15-15:30 IST
 
 # How fast the day's volume must be running, against the median session's shape at the
@@ -223,7 +223,7 @@ def assess(raw: dict[str, Any]) -> dict[str, Any]:
         breakout_levels = raw.get("breakoutLevels")
         required = required_tod_rvol(setup_variant, breakout_levels)
         if minutes_elapsed is None or minutes_elapsed < CONFIRMATION_MINUTE:
-            blockers.append("Volume pace is read only after 10:15 IST.")
+            blockers.append("Volume pace is read only after 09:45 IST.")
         elif pace is None:
             blockers.append("Intraday volume pace could not be measured against the session curve.")
         elif pace < required:

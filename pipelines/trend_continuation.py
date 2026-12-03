@@ -33,7 +33,7 @@ from strategy_math.historical_path import enrich_assets_with_historical_path, hi
 FEATURE_VERSION = "trend_continuation_v8_midway"
 IST = timezone(timedelta(hours=5, minutes=30))
 SESSION_MINUTES = 375  # 09:15-15:30 IST
-CONFIRMATION_MINUTES = 60  # day-two confirmation opens at 10:15 IST
+CONFIRMATION_MINUTES = 30  # day-two confirmation opens at 09:45 IST
 # Gates measured on NSE daily bars from 2025-01 to 2026-11 (entry at the signal
 # close, stop below the first session's low, 2R target, 10-session hold). A
 # two-session staircase alone averaged about 0% a trade. With these gates a
@@ -778,7 +778,7 @@ def _developing_staircase(
     geometry_valid = risk > 0 and risk / current.close <= STAIRCASE_MAX_RISK
     blockers = []
     if session_minutes is not None and session_minutes < CONFIRMATION_MINUTES:
-        blockers.append("Day-two entry is assessed after the first hour of trading (10:15 IST).")
+        blockers.append("Day-two entry is assessed after the first 30 minutes of trading (09:45 IST).")
     if current.close <= breakout_level:
         blockers.append(f"Waiting for a close above the 20-session high {breakout_level:.2f}.")
     if context is None or context.regime_positive is not True:
@@ -863,7 +863,7 @@ def _assess_day_two_breakout(
         if live and session_minutes < CONFIRMATION_MINUTES:
             return {"status": "IMPULSE_DETECTED", "ready": False, "metrics": metrics, "reasons": [
                 f"Range breakout ignited on {day_one.date}: {ignition['gain_atr']:.2f} ATR on {ignition['volume_ratio']:.2f}x volume.",
-                "Day-two confirmation opens after the first hour of trading (10:15 IST).",
+                "Day-two confirmation opens after the first 30 minutes of trading (09:45 IST).",
             ], "score_parts": ignition}
         holds_gain = confirm.close >= day_one.close - 0.5 * atr14
         holds_range = confirm.low >= ignition["breakout_level"] - 0.25 * atr14
@@ -923,7 +923,7 @@ def _assess_day_two_breakout(
             "launch_sessions": today["launch_sessions"], "session_minutes": session_minutes,
         }, "reasons": [
             f"Range breakout {'in progress' if live else 'ignited'}: {today['gain_atr']:.2f} ATR above the prior close on {today['volume_ratio']:.2f}x {'paced ' if live else ''}volume, above the 20-session high {today['breakout_level']:.2f}.",
-            "Entry is assessed on day two, after its first hour of trading.",
+            "Entry is assessed on day two, after its first 30 minutes of trading (09:45 IST).",
         ], "score_parts": today}
     return None
 
