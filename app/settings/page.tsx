@@ -141,9 +141,11 @@ export default async function SettingsPage({ searchParams }: {
         <section className="mt-12 border-t border-white/10 pt-12">
           <h2 className="text-2xl font-bold">Invite users</h2>
           <p className="mt-2 text-sm text-white/50">
-            Sign-up is by invitation only. Each link works once and expires after 72 hours. New
-            accounts are ordinary users: they keep their own ledger, holdings and keys, and cannot
-            run shared operations or use the deployment&apos;s AI and news keys.
+            Send an invitation email to create a user account with a temporary password — they will
+            be prompted to set their own password on first sign-in. Users can also create an account
+            directly from the sign-in page. New accounts are ordinary users: they keep their own
+            ledger, holdings and keys, and cannot run shared operations or use the deployment&apos;s
+            AI and news keys.
           </p>
           <InviteForm />
           {openInvitations.length > 0 && (

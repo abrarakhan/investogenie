@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { signout } from "@/app/login/actions";
 import { getSessionUser } from "@/lib/auth";
@@ -87,7 +88,9 @@ export default async function AppShell({
   const cfg = MARKETS[market];
   const m = marketPath(market);
   // Pipeline diagnostics are owner-only; the page itself enforces this too.
-  const admin = isAdmin(await getSessionUser());
+  const sessionUser = await getSessionUser();
+  if (sessionUser?.mustChangePassword) redirect("/login/change-password");
+  const admin = isAdmin(sessionUser);
   const sections: NavSection[] = [
     {
       title: "Market Workspace",

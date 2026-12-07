@@ -24,7 +24,6 @@ const NO_AUTOFILL = {
 } as const;
 
 export default function LoginForm({ resetEnabled = false, inviteToken }: { resetEnabled?: boolean; inviteToken?: string }) {
-  const signupEnabled = Boolean(inviteToken);
   const [mode, setMode] = useState<Mode>(inviteToken ? "signup" : "signin");
   const [revealed, setRevealed] = useState(false);
   const action =
@@ -42,7 +41,7 @@ export default function LoginForm({ resetEnabled = false, inviteToken }: { reset
 
   return (
     <div className="w-full max-w-md">
-      {signupEnabled && <div className="mb-6 flex rounded-full border border-white/10 bg-white/5 p-1 text-sm">
+      {!isReset && <div className="mb-6 flex rounded-full border border-white/10 bg-white/5 p-1 text-sm">
         {(["signin", "signup"] as const).map((m) => (
           <button
             key={m}
@@ -109,7 +108,7 @@ export default function LoginForm({ resetEnabled = false, inviteToken }: { reset
           <label className="flex flex-col gap-1.5">
             <span className="flex items-center justify-between text-xs uppercase tracking-widest text-white/50">
               <span>{mode === "reset" ? "New password" : "Password"}</span>
-              {mode === "reset" && (
+              {(mode === "reset" || mode === "signup") && (
                 <button
                   type="button"
                   onClick={() => setRevealed((v) => !v)}
@@ -122,24 +121,28 @@ export default function LoginForm({ resetEnabled = false, inviteToken }: { reset
             <input
               {...(mode === "reset" ? NO_AUTOFILL : {})}
               name="password"
-              type={mode === "reset" && revealed ? "text" : "password"}
+              type={(mode === "reset" || mode === "signup") && revealed ? "text" : "password"}
               autoComplete={mode === "signin" ? "current-password" : "new-password"}
               required
-              placeholder="••••••••"
+              minLength={mode === "signup" || mode === "reset" ? 8 : undefined}
+              placeholder={mode === "signup" ? "At least 8 characters" : "••••••••"}
               className="rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none placeholder:text-white/30 focus:border-[var(--ig-primary)]"
             />
           </label>
         )}
 
-        {mode === "reset" && (
+        {(mode === "reset" || mode === "signup") && (
           <label className="flex flex-col gap-1.5">
-            <span className="text-xs uppercase tracking-widest text-white/50">Confirm new password</span>
+            <span className="text-xs uppercase tracking-widest text-white/50">
+              {mode === "reset" ? "Confirm new password" : "Confirm password"}
+            </span>
             <input
               {...NO_AUTOFILL}
               name="confirmPassword"
               type={revealed ? "text" : "password"}
               autoComplete="new-password"
               required
+              minLength={8}
               placeholder="••••••••"
               className="rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none placeholder:text-white/30 focus:border-[var(--ig-primary)]"
             />

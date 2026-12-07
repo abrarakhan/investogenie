@@ -8,12 +8,13 @@ import { isPasswordResetEnabled } from "./actions";
 export default async function LoginPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  if (await getSessionUser()) redirect("/terminal/in");
+  const sessionUser = await getSessionUser();
+  if (sessionUser) {
+    redirect(sessionUser.mustChangePassword ? "/login/change-password" : "/terminal/in");
+  }
   // Resolved on the server so the reset option is absent, not merely hidden, when no
   // recovery key is configured.
   const resetEnabled = await isPasswordResetEnabled();
-  // Sign-up is invitation-only: the account form is offered only alongside an
-  // invitation link. The token is validated when the form is submitted.
   const rawInvite = (await searchParams).invite;
   const invite = (Array.isArray(rawInvite) ? rawInvite[0] : rawInvite)?.trim();
   const inviteToken = invite && /^[0-9a-f]{64}$/.test(invite) ? invite : undefined;

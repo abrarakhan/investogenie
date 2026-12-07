@@ -163,7 +163,7 @@ type ActionPolicy = "public-auth" | "session" | "admin";
 /** Every export of every "use server" module. Each is a browser-callable endpoint. */
 const ACTIONS: Record<string, Record<string, ActionPolicy>> = {
   "app/login/actions.ts": {
-    login: "public-auth", signup: "public-auth", isPasswordResetEnabled: "public-auth", resetPassword: "public-auth",
+    login: "public-auth", signup: "public-auth", changePassword: "session", isPasswordResetEnabled: "public-auth", resetPassword: "public-auth",
     requestPasswordResetEmail: "public-auth", completePasswordReset: "public-auth", signout: "public-auth",
   },
   "app/settings/actions.ts": { saveSwingSettings: "session", resetSwingSettings: "session", saveBreezeAutoBuySettings: "session" },
@@ -339,14 +339,19 @@ describe("server actions: role-specific behaviour", () => {
     expect((await createInvitation({}, new FormData())).error).toMatch(/Not signed in/);
   });
 
-  it("refuses sign-up without a valid invitation", async () => {
-    const { signup } = await import("@/app/login/actions");
-    const form = new FormData();
-    form.set("email", "new@example.test");
-    form.set("password", "long-enough");
-    expect((await signup({}, form)).error).toMatch(/invitation only/);
-    form.set("invite", "not-a-token");
-    expect((await signup({}, form)).error).toMatch(/invalid, already used/);
+  it("validates self-service sign-up and rejects bad invite tokens", async () => {
+    const { signup, changePassword } = await import("@/app/login/actions");
+    const shortForm = new FormData();
+    shortForm.set("email", "new@example.test");
+    shortForm.set("password", "short");
+    expect((await signup({}, shortForm)).error).toMatch(/at least 8/);
+    const badInvite = new FormData();
+    badInvite.set("email", "new@example.test");
+    badInvite.set("password", "long-enough");
+    badInvite.set("invite", "not-a-token");
+    expect((await signup({}, badInvite)).error).toMatch(/invalid, already used/);
+    session.user = null;
+    expect((await changePassword({}, new FormData())).error).toMatch(/sign in/);
   });
 
   it("requires a session for the published long-term action", async () => {

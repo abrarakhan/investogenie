@@ -16,9 +16,12 @@ import { sendEmailWithConfig } from "@/lib/email/nodemailer-service";
 import { passwordResetEmail } from "@/lib/email/password-reset-template";
 import {
   createSession,
+  createUserAccount,
   destroySession,
   findUserByEmail,
+  getSessionUser,
   hashPassword,
+  validatePasswordStrength,
   verifyPassword,
 } from "@/lib/auth";
 
@@ -28,7 +31,6 @@ export interface AuthState {
 }
 
 const TOO_MANY_ATTEMPTS = "Too many attempts. Wait a few minutes and try again.";
-const SIGNUP_CLOSED_MESSAGE = "Sign-up is by invitation only. Ask the owner for an invitation link.";
 
 function readCredentials(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
@@ -49,32 +51,75 @@ export async function login(_prev: AuthState, formData: FormData): Promise<AuthS
   }
   await createSession({ id: user.id, email: user.email });
   revalidatePath("/", "layout");
-  redirect("/terminal/in");
+  redirect(user.must_change_password ? "/login/change-password" : "/terminal/in");
 }
 
 /**
- * Invitation-only sign-up. There is no open path: this action is reachable by
- * direct POST, so the one-time invitation is validated here, atomically with
- * account creation (lib/invitations.ts).
+ * Self-service account creation (always role = 'USER'). If a legacy one-time
+ * invitation token is supplied, it is validated and consumed atomically.
  */
 export async function signup(_prev: AuthState, formData: FormData): Promise<AuthState> {
   if (!allowAuthAttempt("signup", await headers(), RATE_LIMITS.signupPerIp)) return { error: TOO_MANY_ATTEMPTS };
   const invite = String(formData.get("invite") ?? "").trim();
-  if (!invite) return { error: SIGNUP_CLOSED_MESSAGE };
   const { email, password } = readCredentials(formData);
+  const confirm = String(formData.get("confirmPassword") ?? "");
   if (!email || !password) return { error: "Email and password are required." };
-  if (password.length < 6) return { error: "Password must be at least 6 characters." };
-
-  const result = await acceptInvitation(invite, email, await hashPassword(password));
-  if (!result.ok) {
-    return {
-      error: result.reason === "exists" ? "An account with that email already exists."
-        : result.reason === "email_mismatch" ? "This invitation was issued for a different email address."
-          : "This invitation is invalid, already used, revoked or expired. Ask the owner for a new one.",
-    };
+  const pwError = validatePasswordStrength(password);
+  if (pwError) return { error: pwError };
+  if (formData.has("confirmPassword") && password !== confirm) {
+    return { error: "The two passwords do not match." };
   }
-  const user = result.user;
+
+  const passwordHash = await hashPassword(password);
+  let user: { id: string; email: string };
+  if (invite) {
+    const result = await acceptInvitation(invite, email, passwordHash);
+    if (!result.ok) {
+      return {
+        error: result.reason === "exists" ? "An account with that email already exists."
+          : result.reason === "email_mismatch" ? "This invitation was issued for a different email address."
+            : "This invitation is invalid, already used, revoked or expired. You can still create an account directly.",
+      };
+    }
+    user = result.user;
+  } else {
+    const result = await createUserAccount(email, passwordHash, false);
+    if (!result.ok) {
+      return {
+        error: result.reason === "exists"
+          ? "An account with that email already exists. Try signing in instead."
+          : "Enter a valid email address.",
+      };
+    }
+    user = result.user;
+  }
   await createSession(user);
+  revalidatePath("/", "layout");
+  redirect("/terminal/in");
+}
+
+/**
+ * Authenticated password change (used when an invited user signs in with a
+ * temporary password and must choose their own password).
+ */
+export async function changePassword(_prev: AuthState, formData: FormData): Promise<AuthState> {
+  const user = await getSessionUser();
+  if (!user) return { error: "Please sign in again." };
+  if (!allowAuthAttempt("password-change", await headers(), RATE_LIMITS.passwordResetPerIp, { value: user.email, rule: RATE_LIMITS.loginPerEmail })) {
+    return { error: TOO_MANY_ATTEMPTS };
+  }
+
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirmPassword") ?? "");
+  if (!password) return { error: "Enter a new password." };
+  const pwError = validatePasswordStrength(password);
+  if (pwError) return { error: pwError };
+  if (password !== confirm) return { error: "The two passwords do not match." };
+
+  await query(
+    `update public.users set password_hash = $2, must_change_password = false where id = $1`,
+    [user.id, await hashPassword(password)],
+  );
   revalidatePath("/", "layout");
   redirect("/terminal/in");
 }
@@ -124,7 +169,7 @@ export async function resetPassword(_prev: AuthState, formData: FormData): Promi
   const user = await findUserByEmail(email);
   if (!user) return { error: "That recovery key is not valid." };
 
-  await query(`update public.users set password_hash = $2 where id = $1`, [
+  await query(`update public.users set password_hash = $2, must_change_password = false where id = $1`, [
     user.id,
     await hashPassword(password),
   ]);
@@ -223,7 +268,7 @@ export async function completePasswordReset(
     return { error: "That reset link is invalid, already used, or has expired. Request a new one." };
   }
 
-  await query(`update public.users set password_hash = $2 where id = $1`, [
+  await query(`update public.users set password_hash = $2, must_change_password = false where id = $1`, [
     redeemed.userId,
     await hashPassword(password),
   ]);
