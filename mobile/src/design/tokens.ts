@@ -132,14 +132,14 @@ export const typography = {
   caption: { color: colors.textSubtle, fontSize: 11, fontWeight: "700", letterSpacing: 0.2 } as TextStyle,
   metricLabel: {
     color: colors.textSubtle,
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: "800",
-    letterSpacing: 1.0,
+    letterSpacing: 0.6,
     textTransform: "uppercase",
   } as TextStyle,
   metricValue: {
     color: colors.text,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800",
     ...tabularNums,
   } as TextStyle,

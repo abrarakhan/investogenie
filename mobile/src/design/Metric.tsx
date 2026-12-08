@@ -22,8 +22,8 @@ export function MetricTile({
             : colors.text;
   return (
     <View style={[styles.tile, tone === "gold" && styles.tileGold]}>
-      <Text style={styles.label} numberOfLines={1}>{label}</Text>
-      <Text style={[styles.value, { color: valueColor }]} numberOfLines={1}>{value}</Text>
+      <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
+      <Text style={[styles.value, { color: valueColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>{value}</Text>
     </View>
   );
 }
@@ -31,13 +31,13 @@ export function MetricTile({
 const styles = StyleSheet.create({
   tile: {
     flex: 1,
-    minWidth: 88,
+    minWidth: 0,
     backgroundColor: colors.surfaceInset,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
     paddingVertical: spacing.sm + 2,
-    paddingHorizontal: spacing.md - 2,
+    paddingHorizontal: spacing.sm + 1,
   },
   tileGold: {
     borderColor: colors.goldBorder,

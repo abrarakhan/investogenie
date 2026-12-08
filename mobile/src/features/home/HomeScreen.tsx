@@ -59,14 +59,16 @@ export function HomeScreen({
             <View style={styles.rowBetween}>
               <View>
                 <Text style={styles.eyebrow}>CAPITAL DEPLOYED · {market === "IN" ? "INDIA" : "US"}</Text>
-                <Text style={styles.heroAmount}>{money(summary.capitalEmployedValue, market)}</Text>
+                <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                  {money(summary.capitalEmployedValue, market)}
+                </Text>
               </View>
               <Pill label={`${summary.openCount} OPEN`} tone="gold" />
             </View>
             <View style={styles.wealthStats}>
               <View style={styles.wealthStat}>
                 <Text style={styles.statLabel}>OVERALL P&amp;L</Text>
-                <Text style={[styles.statValue, pnlPositive ? styles.good : styles.bad]}>
+                <Text style={[styles.statValue, pnlPositive ? styles.good : styles.bad]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                   {money(summary.overallPnlValue, market)}
                 </Text>
               </View>
