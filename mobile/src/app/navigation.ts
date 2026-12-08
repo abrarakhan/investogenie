@@ -30,7 +30,7 @@ const STRATEGY_KEYS = new Set([
   "tactical-radar",
   "news-swing",
 ]);
-const PORTFOLIO_KEYS = new Set(["trade-ledger"]);
+const PORTFOLIO_KEYS = new Set(["trade-ledger", "mutual-funds"]);
 const MORE_KEYS = new Set(["strategy-tests", "data-health"]);
 const HOME_KEYS = new Set(["home", "market"]);
 

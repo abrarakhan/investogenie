@@ -37,6 +37,10 @@ import {
   type TacticalCandidate,
 } from "@/lib/tacticalRadar";
 import { getSectorThrustSnapshot, type SectorThrustGroupView } from "@/lib/sectorThrust";
+import { getConsolidatedIndiaHoldings } from "@/lib/portfolioHoldings";
+import { getStrategyLeaderboard, type LeaderboardRow } from "@/lib/strategyLeaderboard";
+import { getForwardTestScorecard } from "@/lib/forwardTest";
+import { getStrategyRetrospectiveScorecards } from "@/lib/strategyRetrospective";
 
 /**
  * Server-driven mobile screens. Every value is computed and formatted here from the same
@@ -106,6 +110,8 @@ export const MOBILE_SCREEN_CATALOG = [
   { key: "news-swing", title: "News & AI Swing", tabLabel: "News & AI", kind: "native" },
   { key: "long-term", title: "Long-Term Candidates", tabLabel: "Long-Term", kind: "cards" },
   { key: "trade-ledger", title: "Trade Ledger", tabLabel: "Ledger", kind: "native" },
+  { key: "mutual-funds", title: "Mutual Funds", tabLabel: "Funds", kind: "cards" },
+  { key: "strategy-tests", title: "Strategy Tests", tabLabel: "Tests", kind: "cards" },
 ] as const satisfies ReadonlyArray<{ key: string; title: string; tabLabel: string; kind: "native" | "cards" }>;
 
 const nil = "--";
@@ -1202,6 +1208,187 @@ async function tacticalRadarScreen(market: MobileMarket, params: URLSearchParams
   };
 }
 
+async function mutualFundsScreen(market: MobileMarket, _params: URLSearchParams, userId: string): Promise<MobileScreen> {
+  if (market === "US") {
+    return {
+      key: "mutual-funds",
+      title: "Mutual Funds",
+      subtitle: "CAS mutual fund holdings and live AMFI NAV valuation.",
+      generatedAt: new Date().toISOString(),
+      summary: "India market only",
+      notice: "Switch to IN · NSE at the top right to view your imported Indian mutual fund holdings.",
+      options: [],
+      searchable: false,
+      cards: [],
+    };
+  }
+
+  const holdings = await getConsolidatedIndiaHoldings(userId);
+  const funds = holdings.holdings
+    .filter((row) => row.source === "MUTUAL_FUND")
+    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+
+  const totalValue = funds.reduce((sum, f) => sum + (f.value ?? 0), 0);
+  const totalInvested = funds.reduce((sum, f) => sum + (f.invested ?? 0), 0);
+  const totalGain = totalInvested > 0 ? totalValue - totalInvested : null;
+  const totalGainPct = totalInvested > 0 && totalGain !== null ? (totalGain / totalInvested) * 100 : null;
+  const totalDayMove = funds.reduce((sum, f) => sum + (f.dayChange ?? 0), 0);
+  const hasDayMove = funds.some((f) => f.dayChange !== null);
+
+  const cards: MobileCard[] = funds.slice(0, MOBILE_CARD_LIMIT).map((fund) => {
+    const gain = fund.value !== null && fund.invested !== null ? fund.value - fund.invested : null;
+    const gainPct = gain !== null && fund.invested && fund.invested > 0 ? (gain / fund.invested) * 100 : null;
+    const badgeTone: MobileTone = fund.stale ? "warning" : fund.priceSource === "LIVE" ? "positive" : "neutral";
+    const badgeLabel = fund.stale ? "Stale NAV" : fund.priceSource === "LIVE" ? "Live NAV" : "Statement";
+    return {
+      id: `mf:${fund.key}`,
+      title: fund.name || fund.ticker,
+      subtitle: `${fund.quantity.toFixed(3)} units · ${fund.asOf ? `as of ${fund.asOf.slice(0, 10)}` : "CAS import"}`,
+      badge: { label: badgeLabel, tone: badgeTone },
+      score: null,
+      metrics: [
+        { label: "VALUE", value: formatMoney(fund.value, "IN") },
+        { label: "INVESTED", value: formatMoney(fund.invested, "IN") },
+        { label: "RETURN", value: formatPct(gainPct), tone: toneOf(gainPct) },
+      ],
+      footer: [
+        fund.price !== null ? `NAV ${formatMoney(fund.price, "IN")}` : null,
+        gain !== null ? `P&L ${formatMoney(gain, "IN")}` : null,
+        fund.dayChangePct !== null ? `1D ${formatPct(fund.dayChangePct)}` : null,
+      ].filter(Boolean).join(" · ") || null,
+      guidance: null,
+      sections: [
+        {
+          title: "Fund Holding Details",
+          rows: [
+            { label: "Scheme", value: fund.name || fund.ticker },
+            { label: "Units", value: fund.quantity.toFixed(4) },
+            { label: "NAV / Unit Price", value: formatMoney(fund.price, "IN"), detail: fund.priceSource === "LIVE" ? "Latest AMFI NAV" : "Latest CAS statement" },
+            { label: "Invested Cost", value: formatMoney(fund.invested, "IN") },
+            { label: "Current Value", value: formatMoney(fund.value, "IN") },
+            { label: "Unrealized P&L", value: gain !== null ? `${formatMoney(gain, "IN")} (${formatPct(gainPct)})` : nil },
+            ...(fund.dayChange !== null ? [{ label: "1-Day Move", value: `${formatMoney(fund.dayChange, "IN")} (${formatPct(fund.dayChangePct)})` }] : []),
+          ],
+        },
+      ],
+      trade: null,
+      chartTicker: null,
+    };
+  });
+
+  const summaryParts = [
+    `${funds.length} fund${funds.length === 1 ? "" : "s"}`,
+    totalValue > 0 ? `Value ${formatMoney(totalValue, "IN")}` : null,
+    totalGainPct !== null ? `Return ${formatPct(totalGainPct)}` : null,
+    hasDayMove ? `1D ${formatMoney(totalDayMove, "IN")}` : null,
+  ].filter(Boolean);
+
+  return {
+    key: "mutual-funds",
+    title: "Mutual Funds",
+    subtitle: "Imported CAS mutual fund holdings valued at the latest AMFI NAV.",
+    generatedAt: new Date().toISOString(),
+    summary: summaryParts.join(" · ") || "No mutual funds imported yet",
+    notice: funds.length === 0 ? "Import your NSDL CAS statement on the web terminal to track mutual funds here." : null,
+    options: [],
+    searchable: false,
+    cards,
+  };
+}
+
+function verdictTone(verdict: LeaderboardRow["verdict"]): MobileTone {
+  if (verdict === "PROFITABLE") return "positive";
+  if (verdict === "LOSING") return "negative";
+  if (verdict === "NEAR_BREAKEVEN") return "warning";
+  return "neutral";
+}
+
+async function strategyTestsScreen(market: MobileMarket, _params: URLSearchParams, userId: string): Promise<MobileScreen> {
+  const [leaderboard, scorecard, retrospective] = await Promise.all([
+    getStrategyLeaderboard(market, userId),
+    getForwardTestScorecard(market),
+    getStrategyRetrospectiveScorecards(market),
+  ]);
+
+  const cards: MobileCard[] = leaderboard.map((row) => {
+    const primaryAvg = row.primary?.avgReturnPct ?? null;
+    const primaryTrades = row.primary?.trades ?? 0;
+    const winRate = row.forward?.winRatePct ?? row.backtest[0]?.winRatePct ?? row.ledger?.winRatePct ?? null;
+    const sections: MobileCardSection[] = [];
+
+    if (row.forward) {
+      sections.push({
+        title: "Forward Test Cohort (Out-of-Sample)",
+        rows: [
+          { label: "Closed Calls", value: `${row.forward.trades} (${row.forward.live} live)` },
+          { label: "Average Return", value: formatPct(row.forward.avgReturnPct) },
+          { label: "Win Rate", value: formatPct(row.forward.winRatePct, false) },
+          { label: "Target / Stop Hits", value: `${row.forward.targetHits} targets · ${row.forward.stopHits} stops` },
+          { label: "Breadth", value: `${row.forward.stocks} stocks across ${row.forward.sessions} sessions` },
+        ],
+      });
+    }
+    if (row.backtest.length > 0) {
+      sections.push({
+        title: "Retrospective Signal Outcomes",
+        rows: row.backtest.map((bt) => ({
+          label: `${bt.horizonSessions}-Session Horizon`,
+          value: `${formatPct(bt.avgReturnPct)} avg · ${formatPct(bt.winRatePct, false)} win (${bt.trades} trades)`,
+        })),
+      });
+    }
+    if (row.ledger) {
+      sections.push({
+        title: "Your Closed Ledger Trades",
+        rows: [
+          { label: "Closed Trades", value: String(row.ledger.trades) },
+          { label: "Average Return", value: formatPct(row.ledger.avgReturnPct) },
+          { label: "Win Rate", value: formatPct(row.ledger.winRatePct, false) },
+        ],
+      });
+    }
+
+    return {
+      id: `st:${market}:${row.strategy}`,
+      title: row.strategy.replaceAll("_", " "),
+      subtitle: row.primary ? `${row.primary.label} · ${row.established ? "Established sample" : "Early sample"}` : "Awaiting closed outcomes",
+      badge: { label: row.verdict.replaceAll("_", " "), tone: verdictTone(row.verdict) },
+      score: primaryAvg !== null ? formatPct(primaryAvg) : null,
+      metrics: [
+        { label: "AVG RETURN", value: formatPct(primaryAvg), tone: toneOf(primaryAvg) },
+        { label: "WIN RATE", value: formatPct(winRate, false), tone: winRate !== null && winRate >= 50 ? "positive" : "neutral" },
+        { label: "TRADES", value: String(primaryTrades) },
+      ],
+      footer: [
+        row.forward ? `Forward: ${row.forward.trades} closed, ${row.forward.live} open` : null,
+        row.backtest.length ? `Backtest: ${row.backtest.map((b) => `${b.horizonSessions}d ${formatPct(b.avgReturnPct)}`).join(", ")}` : null,
+        row.ledger ? `Ledger: ${row.ledger.trades} closed` : null,
+      ].filter(Boolean).join(" · ") || "No closed outcomes recorded yet.",
+      guidance: row.established
+        ? "Returns are gross of brokerage, taxes, and slippage."
+        : "Sample size is still building; treat as an early indication until 30+ trades across 10+ sessions.",
+      sections,
+      trade: null,
+      chartTicker: null,
+    };
+  });
+
+  const forwardClosed = scorecard.reduce((sum, item) => sum + item.closed_positions, 0);
+  const forwardOpen = scorecard.reduce((sum, item) => sum + item.open_positions, 0);
+
+  return {
+    key: "strategy-tests",
+    title: "Strategy Tests",
+    subtitle: "Forward cohorts, retrospective recorded-signal outcomes, and your closed ledger.",
+    generatedAt: new Date().toISOString(),
+    summary: `${leaderboard.length} strategies · ${forwardClosed} forward closed · ${forwardOpen} open · ${retrospective.length} retrospective rows`,
+    notice: null,
+    options: [],
+    searchable: false,
+    cards,
+  };
+}
+
 const LOADERS: Record<string, (market: MobileMarket, params: URLSearchParams, userId: string) => Promise<MobileScreen>> = {
   home: (market, _params, userId) => homeScreen(market, userId),
   market: (market) => marketOverview(market),
@@ -1232,6 +1419,8 @@ const LOADERS: Record<string, (market: MobileMarket, params: URLSearchParams, us
   "tactical-radar": (market, params, userId) => tacticalRadarScreen(market, params, userId),
   "armed-swing": armedSwing,
   "long-term": longTerm,
+  "mutual-funds": mutualFundsScreen,
+  "strategy-tests": strategyTestsScreen,
 };
 
 /** Returns null for an unknown or native-only screen key. */

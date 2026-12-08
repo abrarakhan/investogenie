@@ -20,6 +20,8 @@ export const MOBILE_FEATURES: MobileFeatureEntry[] = [
   { key: "news-swing", title: "News & AI Swing", tabLabel: "News & AI", kind: "native" },
   { key: "long-term", title: "Long-Term Candidates", tabLabel: "Long-Term", kind: "cards" },
   { key: "trade-ledger", title: "Trade Ledger", tabLabel: "Ledger", kind: "native" },
+  { key: "mutual-funds", title: "Mutual Funds", tabLabel: "Funds", kind: "cards" },
+  { key: "strategy-tests", title: "Strategy Tests", tabLabel: "Tests", kind: "cards" },
 ];
 
 export const NATIVE_FEATURE_KEYS = new Set(["news-swing", "trade-ledger"]);

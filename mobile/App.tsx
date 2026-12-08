@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, AppState, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
 import {
-  apiConfigurationError, login, logout, restoreSession, type Market, type MobileUser,
+  apiConfigurationError, changePassword, login, logout, restoreSession, signup,
+  type Market, type MobileUser,
 } from "./src/api";
 import { AppShell } from "./src/app/AppShell";
 import { resolveDeepLink, type DeepLinkTarget } from "./src/app/navigation";
 import { BrandCrest } from "./src/design/BrandCrest";
 import { LockIcon } from "./src/design/Icons";
-import { colors, radius, spacing, typography } from "./src/design/tokens";
+import { colors, hapticSelection, radius, spacing, typography } from "./src/design/tokens";
 import { unlockWithBiometrics } from "./src/deviceSecurity";
 import { errorMessage } from "./src/format";
 import { Action } from "./src/ui";
@@ -39,6 +40,12 @@ export default function App() {
 
   useEffect(() => { boot(); }, [boot]);
   const retry = () => { setBooting(true); setBootError(""); boot(); };
+
+  const signOut = () => logout().then(() => {
+    setUser(null);
+    setMarket("IN");
+    setDeepLink(null);
+  });
 
   useEffect(() => {
     const response = Notifications.addNotificationResponseReceivedListener((notificationResponse) => {
@@ -98,39 +105,72 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe} edges={["top", "right", "bottom", "left"]}>
         <StatusBar style="light" />
-        {user ? (
+        {!user ? (
+          <AuthScreen onAuth={(next) => { setUser(next); setUnlocked(true); }} />
+        ) : user.mustChangePassword ? (
+          <ChangePasswordScreen
+            user={user}
+            onChanged={(updated) => setUser(updated)}
+            onSignOut={() => { void signOut(); }}
+          />
+        ) : (
           <AppShell
             user={user}
             market={market}
             onMarketChange={setMarket}
             deepLink={deepLink}
             onDeepLinkHandled={() => setDeepLink(null)}
-            onLogout={() => logout().then(() => {
-              setUser(null);
-              setMarket("IN");
-              setDeepLink(null);
-            })}
+            onLogout={signOut}
           />
-        ) : (
-          <Login onLogin={(next) => { setUser(next); setUnlocked(true); }} />
         )}
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
-function Login({ onLogin }: { onLogin: (user: MobileUser) => void }) {
+function AuthScreen({ onAuth }: { onAuth: (user: MobileUser) => void }) {
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const configurationError = apiConfigurationError();
-  const submit = async () => {
-    setBusy(true); setError("");
-    try { onLogin(await login(email.trim(), password)); }
-    catch (cause) { setError(errorMessage(cause, "Sign in failed")); }
-    finally { setBusy(false); }
+
+  const switchMode = (next: "signin" | "signup") => {
+    if (next !== mode) {
+      hapticSelection();
+      setMode(next);
+      setError("");
+      setPassword("");
+      setConfirmPassword("");
+    }
   };
+
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (mode === "signup") {
+        if (password.length < 8) {
+          setError("Password must be at least 8 characters.");
+          return;
+        }
+        if (password !== confirmPassword) {
+          setError("The two passwords do not match.");
+          return;
+        }
+        onAuth(await signup(email.trim(), password, confirmPassword));
+      } else {
+        onAuth(await login(email.trim(), password));
+      }
+    } catch (cause) {
+      setError(errorMessage(cause, mode === "signup" ? "Could not create account" : "Sign in failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <ScrollView contentContainerStyle={styles.login} keyboardShouldPersistTaps="handled">
       <View style={styles.brandBlock}>
@@ -143,8 +183,31 @@ function Login({ onLogin }: { onLogin: (user: MobileUser) => void }) {
 
       <View style={styles.loginCard}>
         <View style={styles.cardTopAccent} />
-        <Text style={styles.cardHeading}>Client Access</Text>
-        <Text style={styles.muted}>Sign in with your InvestoGenie credentials.</Text>
+        <View style={styles.modeSwitch}>
+          {(["signin", "signup"] as const).map((item) => {
+            const active = mode === item;
+            return (
+              <Pressable
+                key={item}
+                onPress={() => switchMode(item)}
+                style={[styles.modeBtn, active && styles.modeBtnActive]}
+              >
+                <Text style={active ? styles.modeTextActive : styles.modeText}>
+                  {item === "signin" ? "Sign in" : "Create account"}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.cardHeading}>
+          {mode === "signin" ? "Client Access" : "Open Private Desk"}
+        </Text>
+        <Text style={styles.muted}>
+          {mode === "signin"
+            ? "Sign in with your InvestoGenie credentials."
+            : "Create your account with an 8+ character password."}
+        </Text>
         {!!configurationError && <Text style={styles.error}>{configurationError}</Text>}
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>EMAIL</Text>
@@ -152,11 +215,34 @@ function Login({ onLogin }: { onLogin: (user: MobileUser) => void }) {
         </View>
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>PASSWORD</Text>
-          <Field value={password} onChangeText={setPassword} placeholder="••••••••••••" secure autofill="password" />
+          <Field
+            value={password}
+            onChangeText={setPassword}
+            placeholder={mode === "signup" ? "At least 8 characters" : "••••••••••••"}
+            secure
+            autofill={mode === "signup" ? "newPassword" : "password"}
+          />
         </View>
+        {mode === "signup" && (
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>CONFIRM PASSWORD</Text>
+            <Field
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Re-enter password"
+              secure
+              autofill="newPassword"
+            />
+          </View>
+        )}
         {!!error && <Text style={styles.error}>{error}</Text>}
         <View style={{ marginTop: 6 }}>
-          <Action label="Enter Terminal" busy={busy} disabled={!!configurationError} onPress={submit} />
+          <Action
+            label={mode === "signin" ? "Enter Terminal" : "Create Account"}
+            busy={busy}
+            disabled={!!configurationError}
+            onPress={submit}
+          />
         </View>
       </View>
 
@@ -167,13 +253,79 @@ function Login({ onLogin }: { onLogin: (user: MobileUser) => void }) {
   );
 }
 
+function ChangePasswordScreen({
+  user,
+  onChanged,
+  onSignOut,
+}: {
+  user: MobileUser;
+  onChanged: (user: MobileUser) => void;
+  onSignOut: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setError("");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("The two passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      onChanged(await changePassword(password, confirmPassword));
+    } catch (cause) {
+      setError(errorMessage(cause, "Could not update password"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.login} keyboardShouldPersistTaps="handled">
+      <View style={styles.brandBlock}>
+        <BrandCrest size={52} />
+        <Text style={styles.eyebrow}>FIRST SIGN-IN</Text>
+      </View>
+      <View style={styles.loginCard}>
+        <View style={styles.cardTopAccent} />
+        <Text style={styles.cardHeading}>Set Your Password</Text>
+        <Text style={styles.muted}>
+          Signed in as {user.email} with a temporary password. Choose a permanent password to continue.
+        </Text>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>NEW PASSWORD</Text>
+          <Field value={password} onChangeText={setPassword} placeholder="At least 8 characters" secure autofill="newPassword" />
+        </View>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>CONFIRM NEW PASSWORD</Text>
+          <Field value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Re-enter password" secure autofill="newPassword" />
+        </View>
+        {!!error && <Text style={styles.error}>{error}</Text>}
+        <View style={{ marginTop: 6 }}>
+          <Action label="Save Password & Enter" busy={busy} onPress={submit} />
+        </View>
+        <Pressable onPress={onSignOut} style={styles.signOutLink}>
+          <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+}
+
 function Field({ value, onChangeText, placeholder, keyboard, secure, autofill }: {
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboard?: "email-address" | "decimal-pad";
   secure?: boolean;
-  autofill?: "username" | "password";
+  autofill?: "username" | "password" | "newPassword";
 }) {
   const [focused, setFocused] = useState(false);
   return (
@@ -190,7 +342,7 @@ function Field({ value, onChangeText, placeholder, keyboard, secure, autofill }:
       keyboardType={keyboard}
       secureTextEntry={secure}
       textContentType={autofill}
-      autoComplete={autofill === "password" ? "current-password" : autofill}
+      autoComplete={autofill === "password" ? "current-password" : autofill === "newPassword" ? "new-password" : autofill}
     />
   );
 }
@@ -260,6 +412,28 @@ const styles = StyleSheet.create({
     backgroundColor: colors.gold,
     opacity: 0.7,
   },
+  modeSwitch: {
+    flexDirection: "row",
+    backgroundColor: colors.surfaceInset,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    padding: 3,
+    gap: 4,
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
+    alignItems: "center",
+  },
+  modeBtnActive: {
+    backgroundColor: colors.goldBg,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+  },
+  modeText: { color: colors.textMuted, fontSize: 12.5, fontWeight: "700" },
+  modeTextActive: { color: colors.goldLight, fontSize: 12.5, fontWeight: "800" },
   cardHeading: {
     color: colors.text,
     fontSize: 21,
@@ -294,6 +468,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     overflow: "hidden",
   },
+  signOutLink: { alignItems: "center", paddingTop: 4 },
+  signOutText: { color: colors.textMuted, fontSize: 12.5, textDecorationLine: "underline" },
   footerNote: {
     color: colors.textSubtle,
     fontSize: 11,

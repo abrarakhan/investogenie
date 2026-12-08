@@ -105,8 +105,10 @@ const ROUTES: Record<string, RoutePolicy> = {
   "app/api/screener/route.ts": "session",
   "app/api/v1/mobile/assets/search/route.ts": "mobile",
   "app/api/v1/mobile/alerts/route.ts": "mobile",
+  "app/api/v1/mobile/auth/change-password/route.ts": "mobile",
   "app/api/v1/mobile/auth/login/route.ts": "public",
   "app/api/v1/mobile/auth/logout/route.ts": "public", // revokes only the presented token; no-op without one
+  "app/api/v1/mobile/auth/signup/route.ts": "public",
   "app/api/v1/mobile/candles/route.ts": "mobile",
   "app/api/v1/mobile/intraday/route.ts": "mobile",
   "app/api/v1/mobile/me/route.ts": "mobile",

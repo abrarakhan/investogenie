@@ -45,6 +45,8 @@ export function AppShell({
   const [destination, setDestination] = useState<DestinationKey>("home");
   const [discoverKey, setDiscoverKey] = useState("stock-screener");
   const [strategyKey, setStrategyKey] = useState("strong-swing");
+  const [portfolioKey, setPortfolioKey] = useState("trade-ledger");
+  const [moreKey, setMoreKey] = useState<string | null>(null);
   const [screens, setScreens] = useState<MobileFeatureEntry[]>(MOBILE_FEATURES);
   const [notificationStatus, setNotificationStatus] = useState("");
 
@@ -66,6 +68,7 @@ export function AppShell({
   const activeDestination = deepLink?.destination ?? destination;
   const activeDiscoverKey = deepLink?.destination === "discover" && deepLink.screenKey ? deepLink.screenKey : discoverKey;
   const activeStrategyKey = deepLink?.destination === "strategies" && deepLink.screenKey ? deepLink.screenKey : strategyKey;
+  const activePortfolioKey = deepLink?.destination === "portfolio" && deepLink.screenKey ? deepLink.screenKey : portfolioKey;
 
   const selectDestination = (next: DestinationKey) => {
     if (next !== activeDestination) hapticSelection();
@@ -103,6 +106,8 @@ export function AppShell({
     setDestination(nextDestination);
     if (nextDestination === "discover" && screenKey) setDiscoverKey(screenKey);
     if (nextDestination === "strategies" && screenKey) setStrategyKey(screenKey);
+    if (nextDestination === "portfolio" && screenKey) setPortfolioKey(screenKey);
+    if (nextDestination === "more") setMoreKey(screenKey ?? null);
     if (deepLink) onDeepLinkHandled();
   };
 
@@ -167,11 +172,41 @@ export function AppShell({
           />
         )}
         {activeDestination === "portfolio" && (
-          <Fragment key={`trade-ledger:${market}`}>
-            <Suspense fallback={<CenteredLoader />}>
-              <LazyTradeLedger market={market} />
-            </Suspense>
-          </Fragment>
+          <View style={styles.flex}>
+            <View style={styles.subBar}>
+              {(["trade-ledger", "mutual-funds"] as const).map((key) => {
+                const isActive = activePortfolioKey === key;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => {
+                      if (!isActive) hapticSelection();
+                      setPortfolioKey(key);
+                      if (deepLink) onDeepLinkHandled();
+                    }}
+                    style={[styles.subPill, isActive && styles.subPillActive]}
+                  >
+                    <Text style={isActive ? styles.subPillTextActive : styles.subPillText}>
+                      {key === "trade-ledger" ? "Trade Ledger" : "Mutual Funds"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={styles.flex}>
+              {activePortfolioKey === "mutual-funds" ? (
+                <Suspense key={`mutual-funds:${market}`} fallback={<CenteredLoader />}>
+                  <LazyServerCardScreen screenKey="mutual-funds" title="Mutual Funds" market={market} />
+                </Suspense>
+              ) : (
+                <Fragment key={`trade-ledger:${market}`}>
+                  <Suspense fallback={<CenteredLoader />}>
+                    <LazyTradeLedger market={market} />
+                  </Suspense>
+                </Fragment>
+              )}
+            </View>
+          </View>
         )}
         {activeDestination === "more" && (
           <MoreHub
@@ -179,6 +214,11 @@ export function AppShell({
             market={market}
             notificationStatus={notificationStatus}
             features={featuresForDestination(screens, "more")}
+            initialFeatureKey={deepLink?.destination === "more" ? deepLink.screenKey ?? moreKey : moreKey}
+            onClearInitialFeature={() => {
+              setMoreKey(null);
+              if (deepLink) onDeepLinkHandled();
+            }}
             onLogout={onLogout}
             renderFeature={renderFeature}
           />
@@ -260,6 +300,29 @@ const styles = StyleSheet.create({
   },
   marketText: { color: colors.textMuted, fontSize: 10.5, fontWeight: "800", letterSpacing: 0.6 },
   marketTextActive: { color: colors.goldLight, fontSize: 10.5, fontWeight: "900", letterSpacing: 0.6 },
+  subBar: {
+    flexDirection: "row",
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
+    gap: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.bg,
+  },
+  subPill: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
+  },
+  subPillActive: {
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.goldBg,
+  },
+  subPillText: { color: colors.textMuted, fontSize: 12, fontWeight: "800", letterSpacing: 0.2 },
+  subPillTextActive: { color: colors.goldLight, fontSize: 12, fontWeight: "900", letterSpacing: 0.2 },
   bottomBar: {
     flexDirection: "row",
     borderTopWidth: 1,

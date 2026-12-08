@@ -15,6 +15,8 @@ export function MoreHub({
   market,
   notificationStatus,
   features,
+  initialFeatureKey,
+  onClearInitialFeature,
   onLogout,
   renderFeature,
 }: {
@@ -22,11 +24,17 @@ export function MoreHub({
   market: Market;
   notificationStatus: string;
   features: MobileFeatureEntry[];
+  initialFeatureKey?: string | null;
+  onClearInitialFeature?: () => void;
   onLogout: () => void;
   renderFeature: (feature: MobileFeatureEntry) => ReactNode;
 }) {
-  const [openFeature, setOpenFeature] = useState<MobileFeatureEntry | null>(null);
+  const [openFeature, setOpenFeature] = useState<MobileFeatureEntry | null>(
+    () => (initialFeatureKey ? features.find((f) => f.key === initialFeatureKey) ?? null : null),
+  );
   const [alertsOpen, setAlertsOpen] = useState(false);
+
+  const activeFeature = openFeature ?? (initialFeatureKey ? features.find((f) => f.key === initialFeatureKey) ?? null : null);
 
   if (alertsOpen) {
     return (
@@ -39,13 +47,19 @@ export function MoreHub({
     );
   }
 
-  if (openFeature) {
+  if (activeFeature) {
     return (
       <View style={styles.flex}>
-        <Pressable onPress={() => setOpenFeature(null)} style={styles.backBar}>
+        <Pressable
+          onPress={() => {
+            setOpenFeature(null);
+            onClearInitialFeature?.();
+          }}
+          style={styles.backBar}
+        >
           <Text style={styles.link}>‹ Back to Vault</Text>
         </Pressable>
-        <View style={styles.flex}>{renderFeature(openFeature)}</View>
+        <View style={styles.flex}>{renderFeature(activeFeature)}</View>
       </View>
     );
   }

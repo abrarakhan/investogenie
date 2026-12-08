@@ -18,7 +18,7 @@ export function apiConfigurationError(): string | null {
 
 export type Market = "IN" | "US";
 
-export interface MobileUser { id: string; email: string }
+export interface MobileUser { id: string; email: string; mustChangePassword?: boolean }
 
 export interface StrongCandidate {
   assetId: string;
@@ -252,6 +252,33 @@ export async function login(email: string, password: string): Promise<MobileUser
   activeUserId = result.user.id;
   responseCache.clear();
   clearScreenCache();
+  return result.user;
+}
+
+export async function signup(
+  email: string,
+  password: string,
+  confirmPassword: string,
+): Promise<MobileUser> {
+  const result = await request<{ token: string; user: MobileUser }>("/api/v1/mobile/auth/signup", {
+    method: "POST",
+    body: JSON.stringify({ email, password, confirmPassword, deviceName: "InvestoGenie Android/iOS" }),
+  });
+  await SecureStore.setItemAsync(TOKEN_KEY, result.token);
+  activeUserId = result.user.id;
+  responseCache.clear();
+  clearScreenCache();
+  return result.user;
+}
+
+export async function changePassword(
+  password: string,
+  confirmPassword: string,
+): Promise<MobileUser> {
+  const result = await request<{ ok: true; user: MobileUser }>("/api/v1/mobile/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({ password, confirmPassword }),
+  });
   return result.user;
 }
 

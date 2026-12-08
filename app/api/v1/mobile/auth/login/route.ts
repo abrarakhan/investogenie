@@ -21,6 +21,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
   }
   const session = await createMobileSession(user.id, deviceName);
-  return NextResponse.json({ ...session, user: { id: user.id, email: user.email } });
+  return NextResponse.json({
+    ...session,
+    user: {
+      id: user.id,
+      email: user.email,
+      mustChangePassword: Boolean(user.must_change_password),
+    },
+  });
 }
 

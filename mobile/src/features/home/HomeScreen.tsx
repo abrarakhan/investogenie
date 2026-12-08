@@ -36,12 +36,14 @@ export function HomeScreen({
       ? [
           { label: "Mid-Way", destination: "strategies", screenKey: "trend-continuation" },
           { label: "Strong Swing", destination: "strategies", screenKey: "strong-swing" },
-          { label: "Tactical Radar", destination: "strategies", screenKey: "tactical-radar" },
+          { label: "Mutual Funds", destination: "portfolio", screenKey: "mutual-funds" },
+          { label: "Strategy Tests", destination: "more", screenKey: "strategy-tests" },
           { label: "Screener", destination: "discover", screenKey: "stock-screener" },
           { label: "Ledger", destination: "portfolio", screenKey: "trade-ledger" },
         ]
       : [
           { label: "Strong Swing", destination: "strategies", screenKey: "strong-swing" },
+          { label: "Strategy Tests", destination: "more", screenKey: "strategy-tests" },
           { label: "Screener", destination: "discover", screenKey: "stock-screener" },
           { label: "Long-Term", destination: "discover", screenKey: "long-term" },
           { label: "Ledger", destination: "portfolio", screenKey: "trade-ledger" },
