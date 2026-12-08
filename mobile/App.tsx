@@ -10,8 +10,10 @@ import {
 } from "./src/api";
 import { AppShell } from "./src/app/AppShell";
 import { resolveDeepLink, type DeepLinkTarget } from "./src/app/navigation";
+import { BrandCrest } from "./src/design/BrandCrest";
+import { LockIcon } from "./src/design/Icons";
+import { colors, radius, spacing, typography } from "./src/design/tokens";
 import { unlockWithBiometrics } from "./src/deviceSecurity";
-import { colors, radius } from "./src/design/tokens";
 import { errorMessage } from "./src/format";
 import { Action } from "./src/ui";
 
@@ -25,14 +27,12 @@ export default function App() {
   const backgroundedAt = useRef<number | null>(null);
   const unlock = useCallback(async () => setUnlocked(await unlockWithBiometrics()), []);
 
-  // State changes here happen only in callbacks; `retry` resets the boot screen first.
   const boot = useCallback(() => {
     void restoreSession().then(async (restored) => {
       setUser(restored);
       if (restored) setUnlocked(await unlockWithBiometrics());
       else setUnlocked(true);
     }).catch((cause) => {
-      // Offline or a server outage: keep the saved session and offer a retry.
       setBootError(errorMessage(cause, "InvestoGenie could not be reached."));
     }).finally(() => setBooting(false));
   }, []);
@@ -43,7 +43,6 @@ export default function App() {
   useEffect(() => {
     const response = Notifications.addNotificationResponseReceivedListener((notificationResponse) => {
       const data = notificationResponse.notification.request.content.data as Record<string, unknown> | undefined;
-      // Opening from a notification must still pass the biometric lock.
       const target = resolveDeepLink(data);
       if (target.market) setMarket(target.market);
       setDeepLink(target);
@@ -58,9 +57,43 @@ export default function App() {
     return () => { response.remove(); appState.remove(); };
   }, [unlock, user]);
 
-  if (booting) return <Centered><ActivityIndicator color={colors.emerald} /></Centered>;
-  if (bootError) return <Centered><Text style={styles.title}>Offline</Text><Text style={[styles.muted, styles.centerText]}>{bootError}</Text><Action label="Retry" onPress={retry} /></Centered>;
-  if (user && !unlocked) return <Centered><Text style={styles.title}>InvestoGenie locked</Text><Action label="Unlock" onPress={() => void unlock()} /></Centered>;
+  if (booting) {
+    return (
+      <Centered>
+        <BrandCrest size={54} />
+        <ActivityIndicator color={colors.gold} style={{ marginTop: 22 }} />
+      </Centered>
+    );
+  }
+  if (bootError) {
+    return (
+      <Centered>
+        <BrandCrest size={48} />
+        <Text style={[styles.title, { marginTop: 18 }]}>Terminal Offline</Text>
+        <Text style={[styles.muted, styles.centerText]}>{bootError}</Text>
+        <View style={styles.centerAction}>
+          <Action label="Reconnect" onPress={retry} />
+        </View>
+      </Centered>
+    );
+  }
+  if (user && !unlocked) {
+    return (
+      <Centered>
+        <View style={styles.lockRing}>
+          <LockIcon color={colors.goldLight} size={28} />
+        </View>
+        <Text style={styles.eyebrow}>PRIVATE VAULT</Text>
+        <Text style={styles.title}>Session Secured</Text>
+        <Text style={[styles.muted, styles.centerText]}>
+          Authenticate with biometrics to access your equity desk.
+        </Text>
+        <View style={styles.centerAction}>
+          <Action label="Unlock Terminal" onPress={() => void unlock()} />
+        </View>
+      </Centered>
+    );
+  }
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe} edges={["top", "right", "bottom", "left"]}>
@@ -100,15 +133,36 @@ function Login({ onLogin }: { onLogin: (user: MobileUser) => void }) {
   };
   return (
     <ScrollView contentContainerStyle={styles.login} keyboardShouldPersistTaps="handled">
-      <Text style={styles.brand}>Investo<Text style={styles.accent}>Genie</Text></Text>
-      <Text style={styles.eyebrow}>MOBILE TERMINAL</Text>
-      <Text style={styles.title}>Sign in</Text>
-      <Text style={styles.muted}>Use the same account as the InvestoGenie web terminal.</Text>
-      {!!configurationError && <Text style={styles.error}>{configurationError}</Text>}
-      <Field value={email} onChangeText={setEmail} placeholder="Email" keyboard="email-address" autofill="username" />
-      <Field value={password} onChangeText={setPassword} placeholder="Password" secure autofill="password" />
-      {!!error && <Text style={styles.error}>{error}</Text>}
-      <Action label="Open terminal" busy={busy} disabled={!!configurationError} onPress={submit} />
+      <View style={styles.brandBlock}>
+        <BrandCrest size={56} />
+        <Text style={styles.brand}>
+          INVESTO<Text style={styles.accent}>GENIE</Text>
+        </Text>
+        <Text style={styles.eyebrow}>PRIVATE EQUITY DESK</Text>
+      </View>
+
+      <View style={styles.loginCard}>
+        <View style={styles.cardTopAccent} />
+        <Text style={styles.cardHeading}>Client Access</Text>
+        <Text style={styles.muted}>Sign in with your InvestoGenie credentials.</Text>
+        {!!configurationError && <Text style={styles.error}>{configurationError}</Text>}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>EMAIL</Text>
+          <Field value={email} onChangeText={setEmail} placeholder="client@private.desk" keyboard="email-address" autofill="username" />
+        </View>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>PASSWORD</Text>
+          <Field value={password} onChangeText={setPassword} placeholder="••••••••••••" secure autofill="password" />
+        </View>
+        {!!error && <Text style={styles.error}>{error}</Text>}
+        <View style={{ marginTop: 6 }}>
+          <Action label="Enter Terminal" busy={busy} disabled={!!configurationError} onPress={submit} />
+        </View>
+      </View>
+
+      <Text style={styles.footerNote}>
+        Biometric protection &amp; encrypted session storage active.
+      </Text>
     </ScrollView>
   );
 }
@@ -121,11 +175,14 @@ function Field({ value, onChangeText, placeholder, keyboard, secure, autofill }:
   secure?: boolean;
   autofill?: "username" | "password";
 }) {
+  const [focused, setFocused] = useState(false);
   return (
     <TextInput
-      style={styles.input}
+      style={[styles.input, focused && styles.inputFocused]}
       value={value}
       onChangeText={onChangeText}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       placeholder={placeholder}
       placeholderTextColor={colors.textSubtle}
       autoCapitalize="none"
@@ -138,26 +195,109 @@ function Field({ value, onChangeText, placeholder, keyboard, secure, autofill }:
   );
 }
 
-const Centered = ({ children }: { children: React.ReactNode }) => <View style={styles.center}>{children}</View>;
+const Centered = ({ children }: { children: React.ReactNode }) => (
+  <View style={styles.center}>{children}</View>
+);
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
-  centerText: { textAlign: "center", paddingHorizontal: 28 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg },
-  login: { flexGrow: 1, justifyContent: "center", padding: 28, gap: 14, backgroundColor: colors.bg },
-  brand: { color: colors.text, fontSize: 30, fontWeight: "900" },
-  accent: { color: colors.emerald },
-  eyebrow: { color: colors.emerald, fontSize: 11, fontWeight: "800", letterSpacing: 3 },
-  title: { color: colors.text, fontSize: 27, fontWeight: "900" },
-  muted: { color: colors.textMuted, fontSize: 14, lineHeight: 21 },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.bg,
+    paddingHorizontal: spacing.xxl,
+    gap: spacing.sm,
+  },
+  centerText: { textAlign: "center", maxWidth: 300 },
+  centerAction: { width: "100%", maxWidth: 260, marginTop: spacing.md },
+  lockRing: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: colors.goldBg,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: spacing.md,
+  },
+  login: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: spacing.xl,
+    gap: spacing.xl,
+    backgroundColor: colors.bg,
+  },
+  brandBlock: {
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  brand: {
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: "800",
+    letterSpacing: 4.5,
+    marginTop: spacing.xs,
+  },
+  accent: { color: colors.goldLight },
+  eyebrow: typography.eyebrow,
+  loginCard: {
+    backgroundColor: colors.surface,
+    borderColor: colors.borderStrong,
+    borderWidth: 1,
+    borderRadius: radius.xl,
+    padding: spacing.xl,
+    gap: spacing.md,
+    overflow: "hidden",
+  },
+  cardTopAccent: {
+    position: "absolute",
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 1.5,
+    backgroundColor: colors.gold,
+    opacity: 0.7,
+  },
+  cardHeading: {
+    color: colors.text,
+    fontSize: 21,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  title: { color: colors.text, fontSize: 25, fontWeight: "800", letterSpacing: -0.4 },
+  muted: { color: colors.textMuted, fontSize: 13.5, lineHeight: 20 },
+  fieldGroup: { gap: 6 },
+  fieldLabel: typography.metricLabel,
   input: {
     color: colors.text,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceInset,
     borderColor: colors.borderStrong,
     borderWidth: 1,
     borderRadius: radius.md,
     paddingHorizontal: 15,
     height: 52,
+    fontSize: 15,
   },
-  error: { color: colors.rose },
+  inputFocused: {
+    borderColor: colors.gold,
+  },
+  error: {
+    color: colors.roseText,
+    backgroundColor: colors.roseBg,
+    borderColor: colors.roseBorder,
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    overflow: "hidden",
+  },
+  footerNote: {
+    color: colors.textSubtle,
+    fontSize: 11,
+    textAlign: "center",
+    letterSpacing: 0.3,
+  },
 });

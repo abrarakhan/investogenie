@@ -20,7 +20,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#05070d"
+        "backgroundColor": "#050608"
       },
       "package": "com.investogenie.mobile",
       "versionCode": 2,

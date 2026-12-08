@@ -54,10 +54,10 @@ export function AlertsScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <ScreenHead title="Alert Preferences" subtitle="Server-enforced notification routing for your account." />
+      <ScreenHead eyebrow="NOTIFICATION ROUTING" title="Alert Preferences" subtitle="Server-enforced push alerts for your private desk." />
       {!!error && <Banner>{error}</Banner>}
       {loading && !prefs ? (
-        <View style={styles.center}><ActivityIndicator color={colors.emerald} /></View>
+        <View style={styles.center}><ActivityIndicator color={colors.gold} /></View>
       ) : prefs ? (
         <View style={styles.list}>
           {ROWS.map((row) => (
@@ -71,8 +71,8 @@ export function AlertsScreen() {
                   value={prefs[row.key]}
                   disabled={savingKey === row.key}
                   onValueChange={(next) => { void toggle(row.key, next); }}
-                  trackColor={{ false: colors.borderStrong, true: colors.emeraldBorder }}
-                  thumbColor={prefs[row.key] ? colors.emerald : colors.textMuted}
+                  trackColor={{ false: colors.borderStrong, true: colors.goldBorder }}
+                  thumbColor={prefs[row.key] ? colors.goldLight : colors.textMuted}
                 />
               </View>
             </Card>

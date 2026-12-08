@@ -32,7 +32,7 @@ export function MoreHub({
     return (
       <View style={styles.flex}>
         <Pressable onPress={() => setAlertsOpen(false)} style={styles.backBar}>
-          <Text style={styles.link}>‹ Back to More</Text>
+          <Text style={styles.link}>‹ Back to Vault</Text>
         </Pressable>
         <AlertsScreen />
       </View>
@@ -43,7 +43,7 @@ export function MoreHub({
     return (
       <View style={styles.flex}>
         <Pressable onPress={() => setOpenFeature(null)} style={styles.backBar}>
-          <Text style={styles.link}>‹ Back to More</Text>
+          <Text style={styles.link}>‹ Back to Vault</Text>
         </Pressable>
         <View style={styles.flex}>{renderFeature(openFeature)}</View>
       </View>
@@ -57,16 +57,20 @@ export function MoreHub({
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <ScreenHead title="More" subtitle="Account, notifications, and broker settings." />
+      <ScreenHead
+        eyebrow="PRIVATE CLIENT"
+        title="Vault & Controls"
+        subtitle="Account credentials, push intelligence, and broker desk settings."
+      />
 
       <View style={styles.section}>
-        <Card>
+        <Card featured>
           <View style={styles.rowBetween}>
             <View style={styles.flex}>
-              <Text style={styles.cardTitle}>Account</Text>
-              <Text style={styles.muted}>{user.email}</Text>
+              <Text style={styles.eyebrowSmall}>AUTHENTICATED CLIENT</Text>
+              <Text style={styles.cardTitle}>{user.email}</Text>
             </View>
-            <Pill label={market === "IN" ? "India · NSE" : "US Market"} tone="research" compact />
+            <Pill label={market === "IN" ? "India · NSE" : "US Market"} tone="gold" compact />
           </View>
         </Card>
 
@@ -85,12 +89,12 @@ export function MoreHub({
         <Card onPress={/^https:\/\//.test(configuredWebUrl) ? openWebSettings : undefined}>
           <View style={styles.rowBetween}>
             <View style={styles.flex}>
-              <Text style={styles.cardTitle}>Broker Connection (ICICI Breeze)</Text>
+              <Text style={styles.cardTitle}>Broker Desk (ICICI Breeze)</Text>
               <Text style={styles.muted}>
                 Broker credentials and daily session tokens are managed securely on the web terminal.
               </Text>
             </View>
-            {/^https:\/\//.test(configuredWebUrl) && <Text style={styles.link}>Manage on Web ↗</Text>}
+            {/^https:\/\//.test(configuredWebUrl) && <Text style={styles.link}>Web ↗</Text>}
           </View>
         </Card>
 
@@ -116,6 +120,7 @@ const styles = StyleSheet.create({
   container: { paddingBottom: spacing.xxl },
   section: { paddingHorizontal: spacing.lg, gap: spacing.md },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.md },
+  eyebrowSmall: { ...typography.eyebrow, fontSize: 9, marginBottom: 4 },
   cardTitle: { color: colors.text, fontSize: 15, fontWeight: "800" },
   muted: typography.muted,
   link: { color: colors.link, fontSize: 12, fontWeight: "800" },
@@ -124,6 +129,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+    backgroundColor: colors.bg,
   },
   signOut: {
     marginTop: spacing.sm,
@@ -131,7 +137,7 @@ const styles = StyleSheet.create({
     borderColor: colors.roseBorder,
     backgroundColor: colors.roseBg,
     borderRadius: radius.md,
-    minHeight: 48,
+    minHeight: 50,
     alignItems: "center",
     justifyContent: "center",
   },

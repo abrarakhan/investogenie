@@ -8,7 +8,7 @@ export function MetricTile({
 }: {
   label: string;
   value: string;
-  tone?: "positive" | "negative" | "warning" | "neutral";
+  tone?: "positive" | "negative" | "warning" | "gold" | "neutral";
 }) {
   const valueColor =
     tone === "positive"
@@ -17,9 +17,11 @@ export function MetricTile({
         ? colors.rose
         : tone === "warning"
           ? colors.amber
-          : colors.text;
+          : tone === "gold"
+            ? colors.goldText
+            : colors.text;
   return (
-    <View style={styles.tile}>
+    <View style={[styles.tile, tone === "gold" && styles.tileGold]}>
       <Text style={styles.label} numberOfLines={1}>{label}</Text>
       <Text style={[styles.value, { color: valueColor }]} numberOfLines={1}>{value}</Text>
     </View>
@@ -31,11 +33,16 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 88,
     backgroundColor: colors.surfaceInset,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.sm + 2,
+    borderColor: colors.borderSubtle,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.md - 2,
+  },
+  tileGold: {
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.goldBg,
   },
   label: typography.metricLabel,
-  value: { ...typography.metricValue, marginTop: 4 },
+  value: { ...typography.metricValue, marginTop: 5 },
 });

@@ -70,7 +70,7 @@ export function WatchlistView({ market }: { market: Market }) {
 
   return (
     <View style={styles.flex}>
-      <ScreenHead title="Watchlist" subtitle="Tracked stocks synced with your web watchlist." />
+      <ScreenHead eyebrow="CURATED TRACKING" title="Watchlist" subtitle="Tracked equities synced with your web desk." />
       <View style={styles.addRow}>
         <TextInput
           style={[styles.input, styles.flex]}
@@ -94,7 +94,7 @@ export function WatchlistView({ market }: { market: Market }) {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.emerald} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.gold} />}
           contentContainerStyle={styles.list}
           ListEmptyComponent={!refreshing ? <Empty>No symbols in your {market} watchlist yet.</Empty> : null}
           renderItem={({ item }) => (
@@ -137,7 +137,7 @@ const styles = StyleSheet.create({
     height: 46,
   },
   addBtn: {
-    backgroundColor: colors.emerald,
+    backgroundColor: colors.gold,
     borderRadius: radius.md,
     paddingHorizontal: 18,
     height: 46,
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   disabled: { opacity: 0.45 },
-  addBtnText: { color: colors.emeraldInk, fontSize: 13, fontWeight: "900" },
+  addBtnText: { color: colors.goldInk, fontSize: 13, fontWeight: "800" },
   list: { padding: 14, gap: 10, paddingBottom: spacing.xxl },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
   ticker: { color: colors.text, fontSize: 17, fontWeight: "900" },

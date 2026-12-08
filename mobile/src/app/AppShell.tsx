@@ -1,12 +1,13 @@
 import { Fragment, Suspense, lazy, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { getScreenCatalog, type Market, type MobileUser } from "../api";
-import { registerDeviceNotifications } from "../deviceSecurity";
+import { BrandCrest } from "../design/BrandCrest";
+import { TabIcon } from "../design/Icons";
 import { colors, hapticSelection, radius, spacing } from "../design/tokens";
+import { registerDeviceNotifications } from "../deviceSecurity";
 import { DiscoverHub } from "../features/discover/DiscoverHub";
 import { HomeScreen } from "../features/home/HomeScreen";
 import { MoreHub } from "../features/more/MoreHub";
-import { PortfolioHub } from "../features/portfolio/PortfolioHub";
 import { MOBILE_FEATURES, supportedMobileFeatures, type MobileFeatureEntry } from "../features/registry";
 import { StrategiesHub } from "../features/strategies/StrategiesHub";
 import {
@@ -22,7 +23,7 @@ const LazyServerCardScreen = lazy(() => import("../features/ServerCardScreen"));
 
 const CenteredLoader = () => (
   <View style={styles.center}>
-    <ActivityIndicator color={colors.emerald} />
+    <ActivityIndicator color={colors.gold} />
   </View>
 );
 
@@ -108,9 +109,15 @@ export function AppShell({
   return (
     <View style={styles.flex}>
       <View style={styles.header}>
-        <Text style={styles.brand}>
-          Investo<Text style={styles.accent}>Genie</Text>
-        </Text>
+        <View style={styles.brandRow}>
+          <BrandCrest size={26} />
+          <View>
+            <Text style={styles.brand}>
+              INVESTO<Text style={styles.accent}>GENIE</Text>
+            </Text>
+            <Text style={styles.brandSub}>PRIVATE DESK</Text>
+          </View>
+        </View>
         <View style={styles.marketSwitch}>
           {(["IN", "US"] as Market[]).map((value) => {
             const active = market === value;
@@ -125,7 +132,7 @@ export function AppShell({
                 style={[styles.marketBtn, active && styles.marketBtnActive]}
               >
                 <Text style={active ? styles.marketTextActive : styles.marketText}>
-                  {value === "IN" ? "IN" : "US"}
+                  {value === "IN" ? "IN · NSE" : "US"}
                 </Text>
               </Pressable>
             );
@@ -160,11 +167,11 @@ export function AppShell({
           />
         )}
         {activeDestination === "portfolio" && (
-          <PortfolioHub
-            market={market}
-            features={featuresForDestination(screens, "portfolio")}
-            renderFeature={renderFeature}
-          />
+          <Fragment key={`trade-ledger:${market}`}>
+            <Suspense fallback={<CenteredLoader />}>
+              <LazyTradeLedger market={market} />
+            </Suspense>
+          </Fragment>
         )}
         {activeDestination === "more" && (
           <MoreHub
@@ -189,7 +196,8 @@ export function AppShell({
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
-              <Text style={[styles.navGlyph, active && styles.navActive]}>{item.glyph}</Text>
+              {active && <View style={styles.activeIndicator} />}
+              <TabIcon name={item.key} color={active ? colors.goldLight : colors.textSubtle} size={20} />
               <Text style={[styles.navLabel, active && styles.navActive]}>{item.label}</Text>
             </Pressable>
           );
@@ -203,7 +211,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg },
   header: {
-    paddingHorizontal: spacing.lg + 2,
+    paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomColor: colors.border,
     borderBottomWidth: 1,
@@ -212,43 +220,76 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     backgroundColor: colors.bg,
   },
-  brand: { color: colors.text, fontSize: 20, fontWeight: "900", letterSpacing: -0.3 },
-  accent: { color: colors.emerald },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  brand: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: 2.4,
+  },
+  accent: { color: colors.goldLight },
+  brandSub: {
+    color: colors.textSubtle,
+    fontSize: 8.5,
+    fontWeight: "800",
+    letterSpacing: 1.8,
+    marginTop: 1,
+  },
   marketSwitch: {
     flexDirection: "row",
     backgroundColor: colors.surface,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderWidth: 1,
     borderRadius: radius.pill,
     padding: 3,
     gap: 2,
   },
   marketBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: radius.pill,
   },
   marketBtnActive: {
-    backgroundColor: colors.emeraldBg,
+    backgroundColor: colors.goldBg,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
   },
-  marketText: { color: colors.textMuted, fontSize: 11, fontWeight: "800" },
-  marketTextActive: { color: colors.emeraldText, fontSize: 11, fontWeight: "900" },
+  marketText: { color: colors.textMuted, fontSize: 10.5, fontWeight: "800", letterSpacing: 0.6 },
+  marketTextActive: { color: colors.goldLight, fontSize: 10.5, fontWeight: "900", letterSpacing: 0.6 },
   bottomBar: {
     flexDirection: "row",
     borderTopWidth: 1,
     borderTopColor: colors.border,
     backgroundColor: colors.surface,
-    paddingTop: 6,
+    paddingTop: 4,
     paddingBottom: 6,
   },
   navItem: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 48,
-    gap: 3,
+    minHeight: 52,
+    gap: 4,
+    position: "relative",
   },
-  navGlyph: { color: colors.textSubtle, fontSize: 16, fontWeight: "700" },
-  navLabel: { color: colors.textSubtle, fontSize: 10, fontWeight: "800" },
-  navActive: { color: colors.emeraldText },
+  activeIndicator: {
+    position: "absolute",
+    top: -4,
+    width: 28,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: colors.gold,
+  },
+  navLabel: {
+    color: colors.textSubtle,
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
+  },
+  navActive: { color: colors.goldLight },
 });

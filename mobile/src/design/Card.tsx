@@ -5,23 +5,32 @@ import { colors, radius, spacing } from "./tokens";
 export function Card({
   children,
   onPress,
+  featured = false,
   style,
 }: {
   children: ReactNode;
   onPress?: () => void;
+  featured?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const baseStyle = [styles.card, featured && styles.featured, style];
   if (onPress) {
     return (
       <Pressable
         onPress={onPress}
-        style={({ pressed }) => [styles.card, pressed && styles.pressed, style]}
+        style={({ pressed }) => [...baseStyle, pressed && styles.pressed]}
       >
+        {featured && <View style={styles.goldAccentBar} />}
         {children}
       </Pressable>
     );
   }
-  return <View style={[styles.card, style]}>{children}</View>;
+  return (
+    <View style={baseStyle}>
+      {featured && <View style={styles.goldAccentBar} />}
+      {children}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -29,12 +38,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderColor: colors.border,
     borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.lg - 1,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
     gap: spacing.md,
+    overflow: "hidden",
+  },
+  featured: {
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.surfaceRaised,
+  },
+  goldAccentBar: {
+    position: "absolute",
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1.5,
+    backgroundColor: colors.gold,
+    opacity: 0.75,
   },
   pressed: {
     backgroundColor: colors.surfaceRaised,
-    borderColor: colors.borderStrong,
+    borderColor: colors.goldBorder,
   },
 });

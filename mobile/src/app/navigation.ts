@@ -5,15 +5,14 @@ export type DestinationKey = "home" | "discover" | "strategies" | "portfolio" | 
 export interface DestinationSpec {
   key: DestinationKey;
   label: string;
-  glyph: string;
 }
 
 export const DESTINATIONS: readonly DestinationSpec[] = [
-  { key: "home", label: "Home", glyph: "◉" },
-  { key: "discover", label: "Discover", glyph: "⌕" },
-  { key: "strategies", label: "Strategies", glyph: "⚡" },
-  { key: "portfolio", label: "Portfolio", glyph: "◫" },
-  { key: "more", label: "More", glyph: "⋯" },
+  { key: "home", label: "Desk" },
+  { key: "discover", label: "Markets" },
+  { key: "strategies", label: "Signals" },
+  { key: "portfolio", label: "Ledger" },
+  { key: "more", label: "Vault" },
 ] as const;
 
 export interface DeepLinkTarget {
@@ -41,7 +40,6 @@ export function destinationForScreen(screenKey: string): DestinationKey {
   if (STRATEGY_KEYS.has(screenKey)) return "strategies";
   if (PORTFOLIO_KEYS.has(screenKey)) return "portfolio";
   if (MORE_KEYS.has(screenKey)) return "more";
-  // Future server-driven card screens default to Strategies so they stay accessible without a native release.
   return "strategies";
 }
 
@@ -54,7 +52,7 @@ export function featuresForDestination(
 
 /**
  * Resolve a push notification payload into a destination + optional inner screen.
- * Unknown payloads default to Portfolio (Trade Ledger), matching prior behavior.
+ * Unknown payloads default to Ledger (Portfolio).
  */
 export function resolveDeepLink(data?: Record<string, unknown> | null): DeepLinkTarget {
   const raw = typeof data?.screen === "string" ? data.screen.trim() : "";

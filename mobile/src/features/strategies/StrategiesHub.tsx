@@ -72,13 +72,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingVertical: 7,
   },
   pillActive: {
-    borderColor: colors.emeraldBorder,
-    backgroundColor: colors.emeraldBg,
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.goldBg,
   },
-  pillText: { color: colors.textMuted, fontSize: 12, fontWeight: "800" },
-  pillTextActive: { color: colors.emeraldText, fontSize: 12, fontWeight: "900" },
+  pillText: { color: colors.textMuted, fontSize: 12, fontWeight: "800", letterSpacing: 0.2 },
+  pillTextActive: { color: colors.goldLight, fontSize: 12, fontWeight: "900", letterSpacing: 0.2 },
 });

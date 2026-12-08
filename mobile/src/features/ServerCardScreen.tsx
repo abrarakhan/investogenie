@@ -117,7 +117,7 @@ export default function ServerCardScreen({
     </ScrollView>)}
     {screen?.searchable && <View style={styles.searchRow}><TextInput style={styles.input} value={search} onChangeText={setSearch} onSubmitEditing={() => setParam("search", search.trim())} returnKeyType="search" placeholder="Search symbol or name" placeholderTextColor={colors.textSubtle} autoCapitalize="characters" autoCorrect={false} /></View>}
     {!!error && <Banner>{error}</Banner>}
-    {!screen && refreshing ? <CardListSkeleton count={4} /> : <FlatList data={screen?.cards ?? []} keyExtractor={(item) => item.id} removeClippedSubviews windowSize={7} initialNumToRender={10} onEndReached={loadMore} onEndReachedThreshold={0.4} ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.emerald} /> : null} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.emerald} />} contentContainerStyle={styles.list} ListEmptyComponent={!refreshing ? <Empty>Nothing to show right now.</Empty> : null} renderItem={({ item }) => <Card onPress={() => setSelected(item)}>
+    {!screen && refreshing ? <CardListSkeleton count={4} /> : <FlatList data={screen?.cards ?? []} keyExtractor={(item) => item.id} removeClippedSubviews windowSize={7} initialNumToRender={10} onEndReached={loadMore} onEndReachedThreshold={0.4} ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.gold} /> : null} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.gold} />} contentContainerStyle={styles.list} ListEmptyComponent={!refreshing ? <Empty>Nothing to show right now.</Empty> : null} renderItem={({ item }) => <Card featured={item.badge?.tone === "positive"} onPress={() => setSelected(item)}>
       <View style={styles.rowBetween}><View style={styles.flex}><Text style={styles.ticker}>{item.title}</Text><Text numberOfLines={1} style={styles.meta}>{item.subtitle}</Text></View>{item.badge && <Pill label={item.badge.label} tone={item.badge.tone} />}{item.score !== null && <View style={styles.score}><Text style={styles.scoreText}>{item.score}</Text></View>}</View>
       {!!item.pills?.length && <View style={styles.pillRow}>{item.pills.map((pill) => <Pill key={pill.label} label={pill.label} tone={pill.tone} compact />)}</View>}
       <View style={styles.metricRow}>{item.metrics.map((metric) => <Metric key={metric.label} label={metric.label} value={metric.value} positive={metric.tone === "positive"} negative={metric.tone === "negative"} />)}</View>
@@ -238,7 +238,7 @@ function PriceChart({ market, ticker }: { market: Market; ticker: string }) {
       </View>
       <View style={styles.chart}>
         {loading && !points.length ? (
-          <View style={styles.chartCenter}><ActivityIndicator color={colors.emerald} /></View>
+          <View style={styles.chartCenter}><ActivityIndicator color={colors.gold} /></View>
         ) : !points.length ? (
           <View style={styles.chartCenter}>
             <Text style={styles.chartCaption}>
@@ -247,6 +247,19 @@ function PriceChart({ market, ticker }: { market: Market; ticker: string }) {
           </View>
         ) : (
           <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+            {[0.25, 0.5, 0.75].map((frac) => {
+              const gy = 8 + frac * (height - 16);
+              return <Line key={frac} x1={0} x2={width} y1={gy} y2={gy} stroke={colors.borderSubtle} strokeWidth="0.75" strokeDasharray="3 4" />;
+            })}
+            <Line
+              x1={0}
+              x2={width}
+              y1={y(points[points.length - 1].close)}
+              y2={y(points[points.length - 1].close)}
+              stroke={colors.goldHairline}
+              strokeWidth="1"
+              strokeDasharray="4 4"
+            />
             {points.map((point, index) => {
               const x = index * step + step / 2;
               const rising = point.close >= point.open;
@@ -256,7 +269,7 @@ function PriceChart({ market, ticker }: { market: Market; ticker: string }) {
               return (
                 <Fragment key={`${point.date}:${index}`}>
                   <Line x1={x} x2={x} y1={y(point.high)} y2={y(point.low)} stroke={color} strokeWidth="1" />
-                  <Rect x={x - bodyWidth / 2} y={top} width={bodyWidth} height={Math.max(1.5, bottom - top)} fill={color} />
+                  <Rect x={x - bodyWidth / 2} y={top} width={bodyWidth} height={Math.max(1.5, bottom - top)} rx="0.75" fill={color} />
                 </Fragment>
               );
             })}
@@ -292,17 +305,17 @@ const styles = StyleSheet.create({
   chipBar: { flexGrow: 0, flexShrink: 0 },
   chips: { paddingHorizontal: 14, paddingBottom: spacing.sm, gap: spacing.sm },
   chip: { borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.surface },
-  chipActive: { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder },
+  chipActive: { backgroundColor: colors.goldBg, borderColor: colors.goldBorder },
   chipText: { color: colors.textMuted, fontSize: 12, fontWeight: "700" },
-  chipTextActive: { color: colors.emeraldText, fontSize: 12, fontWeight: "900" },
+  chipTextActive: { color: colors.goldLight, fontSize: 12, fontWeight: "900" },
   searchRow: { paddingHorizontal: 14, paddingBottom: spacing.sm },
   input: { color: colors.text, backgroundColor: colors.surface, borderColor: colors.borderStrong, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 15, height: 50 },
-  list: { padding: 14, gap: 10, paddingBottom: spacing.xxl },
+  list: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
   ticker: typography.ticker,
   meta: { color: colors.textSubtle, fontSize: 12, marginTop: 3 },
-  score: { minWidth: 42, height: 30, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.borderStrong },
-  scoreText: { color: colors.text, fontWeight: "900", ...tabularNums },
+  score: { minWidth: 44, height: 30, paddingHorizontal: 9, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: colors.goldBg, borderWidth: 1, borderColor: colors.goldBorder },
+  scoreText: { color: colors.goldLight, fontWeight: "900", ...tabularNums },
   cardFoot: { color: colors.textMuted, fontSize: 12 },
   metricRow: { flexDirection: "row", gap: spacing.sm },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginVertical: 18 },
@@ -323,10 +336,10 @@ const styles = StyleSheet.create({
   chartWrap: { marginTop: 16, gap: 8 },
   rangeRow: { flexDirection: "row", gap: 6 },
   rangePill: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, paddingHorizontal: 11, paddingVertical: 5 },
-  rangePillActive: { borderColor: colors.emeraldBorder, backgroundColor: colors.emeraldBg },
+  rangePillActive: { borderColor: colors.goldBorder, backgroundColor: colors.goldBg },
   rangeText: { color: colors.textMuted, fontSize: 11, fontWeight: "800" },
-  rangeTextActive: { color: colors.emeraldText, fontSize: 11, fontWeight: "900" },
-  chart: { height: 132, backgroundColor: colors.surfaceInset, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, overflow: "hidden" },
+  rangeTextActive: { color: colors.goldLight, fontSize: 11, fontWeight: "900" },
+  chart: { height: 148, backgroundColor: colors.surfaceInset, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg, overflow: "hidden" },
   chartCenter: { flex: 1, alignItems: "center", justifyContent: "center" },
   chartCaption: { color: colors.textSubtle, fontSize: 10, ...tabularNums },
   modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.72)" },

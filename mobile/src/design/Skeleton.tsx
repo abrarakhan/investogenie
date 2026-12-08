@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Animated, StyleSheet, View } from "react-native";
+import { colors, radius, spacing } from "./tokens";
 
 export function CardListSkeleton({ count = 4 }: { count?: number }) {
-  const [opacity] = useState(() => new Animated.Value(0.45));
+  const [opacity] = useState(() => new Animated.Value(0.35));
 
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.9, duration: 700, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.85, duration: 750, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.35, duration: 750, useNativeDriver: true }),
       ]),
     );
     loop.start();
@@ -38,14 +39,21 @@ export function CardListSkeleton({ count = 4 }: { count?: number }) {
 }
 
 const styles = StyleSheet.create({
-  list: { padding: 14, gap: 10 },
-  card: { backgroundColor: "#0b0f14", borderColor: "#1d232b", borderWidth: 1, borderRadius: 8, padding: 15, gap: 14 },
+  list: { padding: spacing.lg, gap: spacing.md },
+  card: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
   titleBlock: { flex: 1, gap: 6 },
-  bar: { backgroundColor: "#171d26", borderRadius: 4 },
+  bar: { backgroundColor: colors.surfaceRaised, borderRadius: 4 },
   titleBar: { height: 18, width: "42%" },
   subBar: { height: 11, width: "68%" },
-  pill: { height: 26, width: 64, borderRadius: 13, backgroundColor: "#171d26" },
-  metricRow: { flexDirection: "row", gap: 8 },
-  metricBox: { flex: 1, height: 48, borderRadius: 6, backgroundColor: "#0f141c" },
+  pill: { height: 24, width: 68, borderRadius: radius.pill, backgroundColor: colors.surfaceRaised },
+  metricRow: { flexDirection: "row", gap: spacing.sm },
+  metricBox: { flex: 1, height: 52, borderRadius: radius.md, backgroundColor: colors.surfaceInset },
 });
