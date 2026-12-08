@@ -45,6 +45,9 @@ MIN_STRENGTH_RANK = 0.70
 MIN_AVG_TRADED_VALUE = 5e7  # rupees per session, 20-session average
 REGIME_SESSIONS = 50
 STRENGTH_SESSIONS = 120
+CORE_WINDOW_SESSIONS = 80
+# Mid-way regime requires SMA200 across setup_age 0..4 plus a live bar (200 + 4 + 1 = 205).
+MIDWAY_HISTORY_SESSIONS = 210
 STAIRCASE_MAX_RISK = 0.10
 STAIRCASE_HOLDING_DAYS = 10
 # Cumulative share of an NSE cash session's volume traded N minutes after the
@@ -955,7 +958,9 @@ def assess_trend_continuation(
     impossible to attribute when the signal list changed.
     """
     series = list(bars)
-    result = _assess_trend_continuation_core(series, benchmark_closes, session_minutes, context)
+    # Keep the core continuation engine on its exact 80-session window while letting the
+    # mid-way layer see the full 210-session history needed for SMA200 across setup_age 0..4.
+    result = _assess_trend_continuation_core(series[-CORE_WINDOW_SESSIONS:], benchmark_closes, session_minutes, context)
     projected = _project_live_volume(series, session_minutes)
     # Delivery is an EOD fact. During the live session the last daily bar is partial
     # and deliberately has no delivery row, so judging it here made yesterday's valid
@@ -1443,7 +1448,7 @@ def main() -> None:
             cur.execute("""select asset_id::text,date,open,high,low,close,volume from (
                   select o.*,row_number() over(partition by asset_id order by date desc) rn
                   from public.daily_ohlcv o where asset_id = any(%s::uuid[])
-                ) ranked where rn <= %s order by asset_id,date""", (asset_ids, STRENGTH_SESSIONS + 5))
+                ) ranked where rn <= %s order by asset_id,date""", (asset_ids, max(STRENGTH_SESSIONS + 5, MIDWAY_HISTORY_SESSIONS)))
             history_rows = cur.fetchall()
             cur.execute("""select asset_id::text,source,updated_at from public.latest_quotes
                 where asset_id = any(%s::uuid[])""", (asset_ids,))
@@ -1497,8 +1502,8 @@ def main() -> None:
         assessed_dates = set()
         min_active_date = session_dates[-2] if len(session_dates) >= 2 else (session_dates[-1] if session_dates else None)
         for asset_id, ticker, name in assets:
-            # The signal maths keeps its 80-session window; the extra history is only for strength.
-            asset_bars = bars_by_asset.get(asset_id, [])[-80:]
+            # Load enough history for SMA200 across setup_age 0..4; the core engine slices to 80 bars internally.
+            asset_bars = bars_by_asset.get(asset_id, [])[-MIDWAY_HISTORY_SESSIONS:]
             if not asset_bars or (min_active_date is not None and asset_bars[-1].date < min_active_date):
                 continue
             assessed_dates.add(asset_bars[-1].date)

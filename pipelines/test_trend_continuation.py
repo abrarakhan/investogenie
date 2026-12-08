@@ -354,5 +354,43 @@ class MarketContextTests(unittest.TestCase):
         self.assertTrue(build_market_contexts(crash, live_date="live")[0])
 
 
+class MidwayHistoryWindowTests(unittest.TestCase):
+    def test_midway_history_window_covers_sma200_and_qualifies_stage2_impulse(self):
+        from trend_continuation import (
+            CORE_WINDOW_SESSIONS,
+            DeliveryDay,
+            DeliveryHistory,
+            MIDWAY_HISTORY_SESSIONS,
+        )
+
+        # Must cover SMA200 + setup_age=4 + 1 live session bar.
+        self.assertGreaterEqual(MIDWAY_HISTORY_SESSIONS, 205)
+        self.assertEqual(CORE_WINDOW_SESSIONS, 80)
+
+        # Build a 210-session Stage-2 uptrend with a quiet base (so RSI is below exhaustion)
+        # ending in a decisive high-volume impulse bar.
+        bars = []
+        for i in range(209):
+            base = 100.0 + min(i, 175) * 0.25 + (0.4 if i % 2 == 0 else -0.4)
+            bars.append(Bar(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", base - 0.2, base + 0.5, base - 0.5, base, 1_000_000))
+        prev_close = bars[-1].close
+        impulse_date = "2026-12-07"
+        impulse = Bar(impulse_date, prev_close, prev_close * 1.045, prev_close * 0.998, prev_close * 1.042, 3_500_000)
+        bars.append(impulse)
+
+        delivery = DeliveryHistory(
+            by_date={impulse_date: DeliveryDay(deliv_pct=62.0, deliv_qty=2_100_000, turnover=prev_close * 3_500_000)},
+            avg_deliv_qty_20d=500_000,
+        )
+
+        # With full 210-bar window, SMA200 is defined and STAGE2_IMPULSE qualifies.
+        res_full = assess_trend_continuation(bars[-MIDWAY_HISTORY_SESSIONS:], delivery=delivery)
+        self.assertEqual(res_full["metrics"].get("setup_variant"), "STAGE2_IMPULSE")
+
+        # Regression guard: the old 80-bar slice made SMA200 None and prevented qualification.
+        res_short = assess_trend_continuation(bars[-CORE_WINDOW_SESSIONS:], delivery=delivery)
+        self.assertIsNone(res_short["metrics"].get("setup_variant"))
+
+
 if __name__ == "__main__":
     unittest.main()
