@@ -125,14 +125,17 @@ def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple
         snapshots = load_snapshots(cur, scheduler_run_id, market, market_date)
         for snapshot in snapshots:
             metrics = snapshot["metrics"] if isinstance(snapshot["metrics"], dict) else json.loads(snapshot["metrics"])
-            bars = load_bars(cur, str(snapshot["asset_id"]), market_date)
+            bars: list[FeatureBar] = []
             try:
+                # Corrupt stored bars (e.g. NULL volume) raise decimal.InvalidOperation, an
+                # ArithmeticError: that candidate is unusable, it must not abort the whole run.
+                bars = load_bars(cur, str(snapshot["asset_id"]), market_date)
                 features = build_feature_vector(bars, metrics)
             except (ArithmeticError, ValueError) as exc:
                 invalid += 1
                 print(
                     f"[ml-snapshots] unusable candidate asset={snapshot['asset_id']} "
-                    f"bars={len(bars)}: {exc}",
+                    f"bars={len(bars)}: {type(exc).__name__}: {exc}",
                     file=sys.stderr,
                 )
                 continue

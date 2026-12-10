@@ -48,3 +48,49 @@ class CollectorExitTests(unittest.TestCase):
         self.assertFalse(should_fail(0, 350, 5))   # already captured, a few unusable
         self.assertFalse(should_fail(10, 0, 5))
         self.assertFalse(should_fail(0, 0, 0))
+
+
+class CollectorCorruptBarTests(unittest.TestCase):
+    def test_corrupt_bars_make_the_candidate_unusable_instead_of_crashing(self):
+        import decimal
+        import pathlib
+        import sys
+        from unittest import mock
+
+        sys.path.insert(0, str(pathlib.Path(__file__).parent / "ml"))
+        import collect_snapshots as cs
+
+        class Cur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class Conn:
+            def cursor(self):
+                return Cur()
+
+        snapshot = {"asset_id": "a1", "metrics": {}, "snapshot_id": 1, "status": "WAIT_FOR_ENTRY",
+                    "data_cutoff": None, "calendar_version": "v"}
+        # NULL volume in a stored bar: str(None) -> Decimal raises InvalidOperation.
+        with mock.patch.object(cs, "load_snapshots", return_value=[snapshot]), \
+             mock.patch.object(cs, "load_bars", side_effect=decimal.InvalidOperation("None")):
+            self.assertEqual(cs.collect(Conn(), "run", "IN", "2026-12-09"), (0, 0, 1))
+
+    def test_null_volume_row_raises_arithmetic_error_in_load_bars(self):
+        import pathlib
+        import sys
+
+        sys.path.insert(0, str(pathlib.Path(__file__).parent / "ml"))
+        import collect_snapshots as cs
+
+        class Cur:
+            def execute(self, *a):
+                pass
+
+            def fetchall(self):
+                return [(1, 2, 0.5, 1.5, None)]
+
+        with self.assertRaises(ArithmeticError):
+            cs.load_bars(Cur(), "a1", "2026-12-09")
