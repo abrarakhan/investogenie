@@ -210,6 +210,27 @@ class LogisticModel:
         self.weights = [0.0] * d
         # Keep L2 shrinkage scale-invariant as sample count grows across months.
         l2_penalty = self.l2 / 250.0
+        inv_n = 1.0 / n
+
+        try:
+            import numpy as np  # type: ignore
+
+            X_np = np.asarray(X, dtype=np.float64)
+            y_np = np.asarray(y, dtype=np.float64)
+            w_np = np.zeros(d, dtype=np.float64)
+            b = float(self.bias)
+            for step in range(steps):
+                z = np.clip(b + X_np @ w_np, -35.0, 35.0)
+                err = (1.0 / (1.0 + np.exp(-z))) - y_np
+                step_lr = lr / (1.0 + 0.002 * step)
+                b -= step_lr * float(np.mean(err))
+                grad_w = (X_np.T @ err) * inv_n + l2_penalty * w_np
+                w_np -= step_lr * grad_w
+            self.bias = float(b)
+            self.weights = [float(v) for v in w_np]
+            return
+        except ImportError:
+            pass
 
         for step in range(steps):
             grad_w = [0.0] * d
@@ -220,7 +241,6 @@ class LogisticModel:
                 grad_b += err
                 for j in range(d):
                     grad_w[j] += err * xi[j]
-            inv_n = 1.0 / n
             step_lr = lr / (1.0 + 0.002 * step)
             self.bias -= step_lr * (grad_b * inv_n)
             for j in range(d):
