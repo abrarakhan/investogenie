@@ -56,6 +56,8 @@ class TrainWalkForwardTests(unittest.TestCase):
         self.assertGreater(report["oos_ml_auc"], report["oos_baseline_auc"])
         self.assertGreater(report["top_quartile_win_rate"], report["bottom_quartile_win_rate"])
         self.assertEqual(report["verdict"], "READY_FOR_SHADOW")
+        self.assertIn("positive_move_2pct", report)
+        self.assertGreater(report["positive_move_2pct"]["oos_ml_auc"], 0.9)
 
 
 if __name__ == "__main__":

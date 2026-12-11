@@ -114,6 +114,144 @@ def load_point_in_time_news_features(cur, market: str, asset_id: str, data_cutof
     return defaults
 
 
+def load_point_in_time_market_context(
+    cur,
+    market: str,
+    asset_ids: list[str],
+    market_date: str,
+) -> tuple[dict[str, tuple[float | None, float | None]], dict[str, float], set[str], float | None]:
+    """Batch-load zero-lookahead India delivery, Sector Thrust, Mid-Way, and market breadth."""
+    delivery_map: dict[str, tuple[float | None, float | None]] = {}
+    thrust_map: dict[str, float] = {}
+    midway_set: set[str] = set()
+    breadth_pct: float | None = None
+    if not asset_ids or not hasattr(cur, "execute"):
+        return delivery_map, thrust_map, midway_set, breadth_pct
+
+    # 1. Point-in-time delivery % and 20-session relative delivery (India NSE/BSE)
+    if market == "IN":
+        try:
+            cur.execute("savepoint ml_ctx_deliv")
+            cur.execute(
+                """
+                with recent as (
+                  select asset_id::text as aid, date, deliv_pct::float, deliv_qty::float,
+                         row_number() over (partition by asset_id order by date desc) as rn
+                    from public.daily_delivery_metrics
+                   where asset_id = any(%s::uuid[])
+                     and date <= %s::date
+                     and date >= %s::date - interval '45 days'
+                ), latest as (
+                  select aid, date, deliv_pct, deliv_qty from recent where rn = 1 and date >= %s::date - interval '3 days'
+                ), base as (
+                  select aid, avg(deliv_qty) as avg_qty
+                    from recent
+                   where rn between 2 and 21 and deliv_qty is not null
+                   group by aid
+                )
+                select l.aid, l.deliv_pct,
+                       case when b.avg_qty > 0 and l.deliv_qty is not null then l.deliv_qty / b.avg_qty else null end as rel_deliv
+                  from latest l
+                  left join base b on b.aid = l.aid
+                """,
+                (asset_ids, market_date, market_date, market_date),
+            )
+            for aid, deliv_pct, rel_deliv in cur.fetchall():
+                delivery_map[aid] = (
+                    round(float(deliv_pct), 2) if deliv_pct is not None else None,
+                    round(float(rel_deliv), 3) if rel_deliv is not None else None,
+                )
+            cur.execute("release savepoint ml_ctx_deliv")
+        except Exception:
+            cur.execute("rollback to savepoint ml_ctx_deliv")
+            cur.execute("release savepoint ml_ctx_deliv")
+
+    # 2. Point-in-time Sector Thrust membership (latest run <= market_date)
+    try:
+        cur.execute("savepoint ml_ctx_thrust")
+        cur.execute(
+            """
+            with latest_run as (
+              select id from public.sector_thrust_runs
+               where market = %s and session_date <= %s::date and session_date >= %s::date - interval '3 days'
+                 and status in ('LIVE', 'EOD')
+               order by session_date desc, checkpoint_at desc
+               limit 1
+            )
+            select m.asset_id::text, max(coalesce(g.median_return_pct::float, 0.0))
+              from latest_run r
+              join public.sector_thrust_groups g on g.run_id = r.id and g.status = 'ACTIVE'
+              join public.sector_thrust_members m on m.group_id = g.id
+             where m.asset_id = any(%s::uuid[])
+             group by m.asset_id
+            """,
+            (market, market_date, market_date, asset_ids),
+        )
+        for aid, med_ret in cur.fetchall():
+            thrust_map[aid] = round(float(med_ret or 0.0), 3)
+        cur.execute("release savepoint ml_ctx_thrust")
+    except Exception:
+        cur.execute("rollback to savepoint ml_ctx_thrust")
+        cur.execute("release savepoint ml_ctx_thrust")
+
+    # 3. Point-in-time Mid-Way setup presence
+    if market == "IN":
+        try:
+            cur.execute("savepoint ml_ctx_midway")
+            cur.execute(
+                """
+                select distinct asset_id::text
+                  from public.trend_continuation_signals
+                 where asset_id = any(%s::uuid[])
+                   and asof_market_date = %s::date
+                   and setup_variant is not null
+                """,
+                (asset_ids, market_date),
+            )
+            midway_set = {row[0] for row in cur.fetchall()}
+            cur.execute("release savepoint ml_ctx_midway")
+        except Exception:
+            cur.execute("rollback to savepoint ml_ctx_midway")
+            cur.execute("release savepoint ml_ctx_midway")
+
+    # 4. Point-in-time market breadth (% of snapshot universe closing above its 20-day avg)
+    try:
+        cur.execute("savepoint ml_ctx_breadth")
+        cur.execute(
+            """
+            with bars as (
+              select asset_id, close::float,
+                     row_number() over (partition by asset_id order by date desc) as rn
+                from public.daily_ohlcv
+               where asset_id = any(%s::uuid[])
+                 and date <= %s::date
+                 and date >= %s::date - interval '40 days'
+            ), stats as (
+              select asset_id,
+                     max(case when rn = 1 then close end) as last_close,
+                     avg(close) filter (where rn <= 20) as sma20,
+                     count(*) filter (where rn <= 20) as cnt
+                from bars
+               where rn <= 20
+               group by asset_id
+            )
+            select avg(case when last_close > sma20 then 100.0 else 0.0 end)
+              from stats
+             where cnt >= 15 and sma20 > 0
+            """,
+            (asset_ids, market_date, market_date),
+        )
+        row = cur.fetchone()
+        if row and row[0] is not None:
+            breadth_pct = round(float(row[0]), 2)
+        cur.execute("release savepoint ml_ctx_breadth")
+    except Exception:
+        cur.execute("rollback to savepoint ml_ctx_breadth")
+        cur.execute("release savepoint ml_ctx_breadth")
+
+    return delivery_map, thrust_map, midway_set, breadth_pct
+
+
 def should_fail(written: int, skipped: int, invalid: int) -> bool:
     """Fail when nothing was usable or more than half of candidates failed validation."""
     return invalid > 0 and invalid > written + skipped
@@ -123,23 +261,37 @@ def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple
     written = skipped = invalid = 0
     with conn.cursor() as cur:
         snapshots = load_snapshots(cur, scheduler_run_id, market, market_date)
+        asset_ids = list({str(s["asset_id"]) for s in snapshots})
+        delivery_map, thrust_map, midway_set, breadth_pct = load_point_in_time_market_context(
+            cur, market, asset_ids, market_date,
+        )
         for snapshot in snapshots:
             metrics = snapshot["metrics"] if isinstance(snapshot["metrics"], dict) else json.loads(snapshot["metrics"])
+            aid = str(snapshot["asset_id"])
             bars: list[FeatureBar] = []
             try:
                 # Corrupt stored bars (e.g. NULL volume) raise decimal.InvalidOperation, an
                 # ArithmeticError: that candidate is unusable, it must not abort the whole run.
-                bars = load_bars(cur, str(snapshot["asset_id"]), market_date)
+                bars = load_bars(cur, aid, market_date)
                 features = build_feature_vector(bars, metrics)
             except (ArithmeticError, ValueError) as exc:
                 invalid += 1
                 print(
-                    f"[ml-snapshots] unusable candidate asset={snapshot['asset_id']} "
+                    f"[ml-snapshots] unusable candidate asset={aid} "
                     f"bars={len(bars)}: {type(exc).__name__}: {exc}",
                     file=sys.stderr,
                 )
                 continue
-            features.update(load_point_in_time_news_features(cur, market, str(snapshot["asset_id"]), snapshot["data_cutoff"], market_date))
+            features.update(load_point_in_time_news_features(cur, market, aid, snapshot["data_cutoff"], market_date))
+            deliv_pct, rel_deliv = delivery_map.get(aid, (None, None))
+            features.update({
+                "deliv_pct": deliv_pct,
+                "rel_deliv_20d": rel_deliv,
+                "sector_thrust_active": 1 if aid in thrust_map else 0,
+                "sector_thrust_return_pct": thrust_map.get(aid, 0.0),
+                "midway_variant_active": 1 if aid in midway_set else 0,
+                "market_breadth_20d_pct": breadth_pct,
+            })
             average_value = metrics.get("averageTradedValue20")
             average_value_decimal = Decimal(str(average_value)) if average_value is not None else None
             bucket = liquidity_bucket(average_value_decimal)

@@ -49,7 +49,17 @@ NUMERIC_FEATURES = (
     "news_weighted_sentiment",
     "news_max_severity",
     "days_to_results",
+    # Point-in-time market structure features (delivery, Sector Thrust, Mid-Way, breadth)
+    "deliv_pct",
+    "rel_deliv_20d",
+    "sector_thrust_active",
+    "sector_thrust_return_pct",
+    "midway_variant_active",
+    "market_breadth_20d_pct",
 )
+
+Z_CLIP = 4.0
+POSITIVE_MOVE_THRESHOLD = 0.02  # +2% realized return companion target
 
 
 @dataclass(frozen=True)
@@ -176,17 +186,20 @@ class LogisticModel:
             self.means[idx] = mean
             self.stds[idx] = math.sqrt(var) if var > 1e-12 else 1.0
 
-        return [[(vec[idx] - self.means[idx]) / self.stds[idx] for idx in range(d)] for vec in imputed]
+        return [
+            [max(-Z_CLIP, min(Z_CLIP, (vec[idx] - self.means[idx]) / self.stds[idx])) for idx in range(d)]
+            for vec in imputed
+        ]
 
     def _transform(self, row: dict[str, float | None]) -> list[float]:
         out = []
         for idx, name in enumerate(self.feature_names):
             val = row.get(name)
             v = val if (val is not None and math.isfinite(val)) else self.medians[idx]
-            out.append((v - self.means[idx]) / self.stds[idx])
+            out.append(max(-Z_CLIP, min(Z_CLIP, (v - self.means[idx]) / self.stds[idx])))
         return out
 
-    def fit(self, rows: Sequence[dict[str, float | None]], y: Sequence[int], steps: int = 300, lr: float = 0.15) -> None:
+    def fit(self, rows: Sequence[dict[str, float | None]], y: Sequence[int], steps: int = 450, lr: float = 0.12) -> None:
         X = self._fit_scaler(rows)
         n = len(X)
         d = len(self.feature_names)
@@ -195,8 +208,10 @@ class LogisticModel:
         pos_rate = min(0.99, max(0.01, sum(y) / n))
         self.bias = math.log(pos_rate / (1.0 - pos_rate))
         self.weights = [0.0] * d
+        # Keep L2 shrinkage scale-invariant as sample count grows across months.
+        l2_penalty = self.l2 / 250.0
 
-        for _ in range(steps):
+        for step in range(steps):
             grad_w = [0.0] * d
             grad_b = 0.0
             for xi, yi in zip(X, y):
@@ -206,9 +221,10 @@ class LogisticModel:
                 for j in range(d):
                     grad_w[j] += err * xi[j]
             inv_n = 1.0 / n
-            self.bias -= lr * (grad_b * inv_n)
+            step_lr = lr / (1.0 + 0.002 * step)
+            self.bias -= step_lr * (grad_b * inv_n)
             for j in range(d):
-                self.weights[j] -= lr * (grad_w[j] * inv_n + (self.l2 * inv_n) * self.weights[j])
+                self.weights[j] -= step_lr * (grad_w[j] * inv_n + l2_penalty * self.weights[j])
 
     def predict_proba(self, rows: Sequence[dict[str, float | None]]) -> list[float]:
         probs = []
@@ -332,11 +348,42 @@ def evaluate_walk_forward(
         reverse=True,
     )
 
+    # Companion balanced target (+2% realized return) tracked alongside the strict target-before-stop gate
+    pos2_y: list[int] = []
+    pos2_prob: list[float] = []
+    pos2_base: list[float] = []
+    for train_end, test_start, test_end in folds:
+        train_rows = [s for s in samples if s.asof_date <= train_end]
+        test_rows = [s for s in samples if test_start <= s.asof_date <= test_end]
+        if len(train_rows) < 20 or not test_rows:
+            continue
+        m2 = LogisticModel(feature_names, l2=l2)
+        m2.fit(
+            [s.features for s in train_rows],
+            [1 if s.realized_return >= POSITIVE_MOVE_THRESHOLD else 0 for s in train_rows],
+        )
+        pos2_prob.extend(m2.predict_proba([s.features for s in test_rows]))
+        pos2_y.extend(1 if s.realized_return >= POSITIVE_MOVE_THRESHOLD else 0 for s in test_rows)
+        pos2_base.extend(s.strength_score for s in test_rows)
+    pos2_rate = (sum(pos2_y) / len(pos2_y)) if pos2_y else 0.0
+    pos2_ml_auc = roc_auc(pos2_y, pos2_prob) if pos2_y else None
+    pos2_base_auc = roc_auc(pos2_y, pos2_base) if pos2_y else None
+    pos2_summary = {
+        "threshold_pct": round(POSITIVE_MOVE_THRESHOLD * 100, 1),
+        "oos_samples": len(pos2_y),
+        "win_rate": round(pos2_rate, 4) if pos2_y else None,
+        "oos_ml_auc": round(pos2_ml_auc, 4) if pos2_ml_auc is not None else None,
+        "oos_baseline_auc": round(pos2_base_auc, 4) if pos2_base_auc is not None else None,
+        "oos_brier": round(brier_score(pos2_y, pos2_prob), 4) if pos2_y else None,
+        "oos_naive_brier": round(brier_score(pos2_y, [pos2_rate] * len(pos2_y)), 4) if pos2_y else None,
+    }
+
     return {
         "samples": len(samples),
         "distinct_dates": distinct_dates,
         "wins": sum(s.target for s in samples),
         "samples_with_news": with_news,
+        "samples_with_delivery": sum(1 for s in samples if s.features.get("deliv_pct") is not None),
         "oos_samples": len(oos_y),
         "oos_ml_auc": round(ml_auc, 4) if ml_auc is not None else None,
         "oos_baseline_auc": round(base_auc, 4) if base_auc is not None else None,
@@ -347,6 +394,7 @@ def evaluate_walk_forward(
         "bottom_quartile_win_rate": round(bot_q_win, 4) if bot_q_win is not None else None,
         "top_quartile_avg_ret_pct": round(top_q_ret * 100, 2) if top_q_ret is not None else None,
         "bottom_quartile_avg_ret_pct": round(bot_q_ret * 100, 2) if bot_q_ret is not None else None,
+        "positive_move_2pct": pos2_summary,
         "verdict": verdict,
         "gate_notes": ready_reasons,
         "folds": fold_reports,
