@@ -23,7 +23,7 @@ create index if not exists trend_continuation_latest_idx
 
 alter table public.mobile_candidate_alert_state drop constraint if exists mobile_candidate_alert_state_engine_check;
 alter table public.mobile_candidate_alert_state add constraint mobile_candidate_alert_state_engine_check
-  check (engine in ('STRONG_SWING','MOMENTUM_IGNITION','MOMENTUM_IGNITION_V2','TREND_CONTINUATION'));
+  check (engine in ('STRONG_SWING','MOMENTUM_IGNITION','MOMENTUM_IGNITION_V2','TREND_CONTINUATION','TACTICAL_RADAR'));
 alter table public.candidate_signal_observations drop constraint if exists candidate_signal_observations_engine_check;
 alter table public.candidate_signal_observations add constraint candidate_signal_observations_engine_check
-  check (engine in ('STRONG_SWING','MOMENTUM_IGNITION','MOMENTUM_IGNITION_V2','TREND_CONTINUATION'));
+  check (engine in ('STRONG_SWING','MOMENTUM_IGNITION','MOMENTUM_IGNITION_V2','TREND_CONTINUATION','TACTICAL_RADAR'));

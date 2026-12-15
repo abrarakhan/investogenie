@@ -17,6 +17,7 @@ alter table public.browser_notification_events
       'TRADE_ACTION',
       'ORDER_UPDATE',
       'NEWS_RISK',
-      'TRADE_RECOVERY'
+      'TRADE_RECOVERY',
+      'TACTICAL_RADAR'
     )
   );
