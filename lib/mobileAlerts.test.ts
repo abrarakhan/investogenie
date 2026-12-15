@@ -68,4 +68,21 @@ describe("per-user mobile alert preferences", () => {
     expect(newsAlertAllowed({ ...DEFAULT_MOBILE_ALERT_PREFERENCES, newsHighImpact: true, quietHoursEnabled: true }, false)).toBe(false);
     expect(newsAlertAllowed({ ...DEFAULT_MOBILE_ALERT_PREFERENCES, newsHighImpact: true, quietHoursEnabled: true }, true)).toBe(true);
   });
+
+  it("controls Tactical Radar and per-strategy top triggers independently", () => {
+    const preferences = {
+      ...DEFAULT_MOBILE_ALERT_PREFERENCES,
+      executionReady: true,
+      strongSwingReady: true,
+      momentumV2Ready: false,
+      trendContinuationReady: false,
+      tacticalRadarNew: true,
+    };
+    expect(candidateAlertAllowed(preferences, { engine: "TACTICAL_RADAR" }, true)).toBe(true);
+    expect(candidateAlertAllowed({ ...preferences, tacticalRadarNew: false }, { engine: "TACTICAL_RADAR" }, true)).toBe(false);
+    expect(candidateAlertAllowed(preferences, { engine: "STRONG_SWING", midway: false }, true)).toBe(true);
+    expect(candidateAlertAllowed(preferences, { engine: "MOMENTUM_IGNITION_V2", midway: false }, true)).toBe(false);
+    expect(candidateAlertAllowed(preferences, { engine: "TREND_CONTINUATION", midway: false }, true)).toBe(false);
+    expect(candidateAlertAllowed({ ...preferences, quietHoursEnabled: true }, { engine: "TACTICAL_RADAR" }, false)).toBe(false);
+  });
 });

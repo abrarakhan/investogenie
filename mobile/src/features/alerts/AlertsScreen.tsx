@@ -11,7 +11,10 @@ import { Banner, ScreenHead } from "../../ui";
 type PrefKey = keyof Omit<MobileAlertPreferences, "updatedAt">;
 
 const ROWS: Array<{ key: PrefKey; title: string; detail: string }> = [
-  { key: "executionReady", title: "Execution-ready signals", detail: "Push alert when a Strong Swing, Momentum, or Continuation setup passes all execution gates." },
+  { key: "tacticalRadarNew", title: "Tactical Radar · New setups", detail: "Push alert whenever a new stock enters Near-Trigger, Pullback, or Snapback buckets." },
+  { key: "strongSwingReady", title: "Strong Swing · Top Execution Ready", detail: "Notify when a Strong Swing candidate passes all execution gates." },
+  { key: "momentumV2Ready", title: "Momentum Ignition / V2 · Top Ready", detail: "Notify when a Momentum Ignition or V2 breakout trigger becomes ready." },
+  { key: "trendContinuationReady", title: "Trend Continuation · Top Ready", detail: "Notify when a Trend Continuation setup confirms live." },
   { key: "midwaySetups", title: "Mid-Way setups", detail: "Notify on Stage-2 Impulse, EP Rebound, 3D Stair-Step, and VDU Pause qualifications." },
   { key: "ledgerRiskAlerts", title: "Open-trade stop & exit alerts", detail: "Notify when an open ledger position triggers a stop breach or revised exit action." },
   { key: "newsHighImpact", title: "High-impact news", detail: "Material disclosures or earnings catalysts affecting tracked stocks." },

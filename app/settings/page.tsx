@@ -6,9 +6,9 @@ import { getUserSwingSettings } from "@/lib/settings";
 import { getEmailPreferences } from "@/lib/email-actions";
 import { getUserCredentials, getUserNewsProviders } from "@/lib/credentials-actions";
 import { normalizeMarket } from "@/lib/markets";
-import { saveSwingSettings, resetSwingSettings } from "./actions";
-import { saveBreezeAutoBuySettings } from "./actions";
+import { saveSwingSettings, resetSwingSettings, saveBreezeAutoBuySettings, saveAlertPreferences } from "./actions";
 import { getBreezeAutoBuySettings } from "@/lib/breeze/autoBuy";
+import { getMobileAlertPreferences } from "@/lib/mobileAlertPreferences";
 import EmailPreferencesForm from "@/components/settings/EmailPreferencesForm";
 import CredentialsForm from "@/components/settings/CredentialsForm";
 import InviteForm from "@/components/settings/InviteForm";
@@ -55,7 +55,13 @@ export default async function SettingsPage({ searchParams }: {
   const market = normalizeMarket(marketParam ?? "in") ?? "IN";
   const s = await getUserSwingSettings();
   const emailPrefs = await getEmailPreferences();
-  const [creds, newsProviders, autoBuy] = await Promise.all([getUserCredentials(), getUserNewsProviders(), getBreezeAutoBuySettings(user.id)]);
+  const [creds, newsProviders, autoBuy, alertPrefs] = await Promise.all([
+    getUserCredentials(),
+    getUserNewsProviders(),
+    getBreezeAutoBuySettings(user.id),
+    getMobileAlertPreferences(user.id),
+  ]);
+  const alertsParam = Array.isArray(raw.alerts) ? raw.alerts[0] : raw.alerts;
   const admin = isAdmin(user);
   const openInvitations = admin ? await listOpenInvitations() : [];
 
@@ -101,6 +107,81 @@ export default async function SettingsPage({ searchParams }: {
         <form action={resetSwingSettings} className="mt-4">
           <button type="submit" className="text-xs text-white/40 hover:text-rose-400">
             Reset to defaults
+          </button>
+        </form>
+      </section>
+
+      <section className="mt-12 border-t border-white/10 pt-12">
+        <h2 className="text-2xl font-bold">Strategy &amp; Tactical Radar notifications</h2>
+        <p className="mt-2 text-sm text-white/50">
+          Choose which strategies send browser and mobile push alerts when a new top entry-enabled trigger appears.
+        </p>
+        {alertsParam === "saved" && (
+          <p className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            Notification preferences saved.
+          </p>
+        )}
+        <form action={saveAlertPreferences} className="mt-6 space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="tactical_radar_new" defaultChecked={alertPrefs.tacticalRadarNew} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Tactical Radar · New setups</span>
+                <span className="block text-xs text-white/45">Alert when a new stock enters Near-Trigger, Pullback, or Snapback buckets.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="strong_swing_ready" defaultChecked={alertPrefs.executionReady && alertPrefs.strongSwingReady} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Strong Swing · Top Execution Ready</span>
+                <span className="block text-xs text-white/45">Alert when a Strong Swing candidate passes all execution gates.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="momentum_v2_ready" defaultChecked={alertPrefs.executionReady && alertPrefs.momentumV2Ready} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Momentum Ignition / V2 · Top Ready</span>
+                <span className="block text-xs text-white/45">Alert when a Momentum Ignition or V2 trigger becomes ready.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="trend_continuation_ready" defaultChecked={alertPrefs.executionReady && alertPrefs.trendContinuationReady} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Trend Continuation · Top Ready</span>
+                <span className="block text-xs text-white/45">Alert when a Trend Continuation breakout confirms live.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="midway_setups" defaultChecked={alertPrefs.midwaySetups} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Mid-Way Setups</span>
+                <span className="block text-xs text-white/45">Stage-2 Impulse, EP Rebound, 3D Stair-Step, and VDU Pause qualifications.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="ledger_risk_alerts" defaultChecked={alertPrefs.ledgerRiskAlerts} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Open-Trade Stop &amp; Exit Alerts</span>
+                <span className="block text-xs text-white/45">Alert when an open ledger trade triggers a stop or revised plan action.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="news_high_impact" defaultChecked={alertPrefs.newsHighImpact} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">High-Impact News</span>
+                <span className="block text-xs text-white/45">Material adverse news flagged for tracked or open-trade stocks.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/30 p-3">
+              <input type="checkbox" name="quiet_hours_enabled" defaultChecked={alertPrefs.quietHoursEnabled} className="mt-1 h-4 w-4" />
+              <span>
+                <span className="block text-sm font-semibold">Quiet Hours (after market close)</span>
+                <span className="block text-xs text-white/45">Mute non-critical alerts outside active market sessions.</span>
+              </span>
+            </label>
+          </div>
+          <button type="submit" className="rounded-lg bg-gradient-to-r from-[var(--ig-primary)] to-[var(--ig-accent)] px-5 py-2.5 text-sm font-semibold text-black">
+            Save notification preferences
           </button>
         </form>
       </section>

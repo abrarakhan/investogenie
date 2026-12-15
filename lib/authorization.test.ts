@@ -168,7 +168,10 @@ const ACTIONS: Record<string, Record<string, ActionPolicy>> = {
     login: "public-auth", signup: "public-auth", changePassword: "session", isPasswordResetEnabled: "public-auth", resetPassword: "public-auth",
     requestPasswordResetEmail: "public-auth", completePasswordReset: "public-auth", signout: "public-auth",
   },
-  "app/settings/actions.ts": { saveSwingSettings: "session", resetSwingSettings: "session", saveBreezeAutoBuySettings: "session" },
+  "app/settings/actions.ts": {
+    saveSwingSettings: "session", resetSwingSettings: "session",
+    saveBreezeAutoBuySettings: "session", saveAlertPreferences: "session",
+  },
   "app/settings/invite-actions.ts": { createInvitation: "admin", revokeInvitationAction: "admin" },
   "app/terminal/in/cas/actions.ts": { importCasStatement: "session", importAmcDisclosure: "session" },
   "app/terminal/[market]/trade-ledger/pendingOrderActions.ts": {

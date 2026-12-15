@@ -56,10 +56,17 @@ NUMERIC_FEATURES = (
     "sector_thrust_return_pct",
     "midway_variant_active",
     "market_breadth_20d_pct",
+    # Point-in-time NSE buyer/seller exhaustion & intraday fade features
+    "upper_wick_ratio_5d",
+    "fade_sessions_10d",
+    "high_to_close_fade_atr",
+    "deliv_pct_vs_10d_avg",
+    "volume_weighted_close_loc_5d",
 )
 
 Z_CLIP = 4.0
 POSITIVE_MOVE_THRESHOLD = 0.02  # +2% realized return companion target
+FADE_MFE_THRESHOLD = 0.025  # +2.5% peak profit that gave it all back (realized_return <= 0)
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,7 @@ class Sample:
     target: int
     realized_return: float
     features: dict[str, float | None]
+    max_favorable_excursion: float | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -398,12 +406,55 @@ def evaluate_walk_forward(
         "oos_naive_brier": round(brier_score(pos2_y, [pos2_rate] * len(pos2_y)), 4) if pos2_y else None,
     }
 
+    # Companion NSE fade-reversal risk model: reached >= +2.5% MFE then finished <= 0%
+    def _is_fade(s: Sample) -> int:
+        return 1 if (
+            s.max_favorable_excursion is not None
+            and s.max_favorable_excursion >= FADE_MFE_THRESHOLD
+            and s.realized_return <= 0.0
+        ) else 0
+
+    mfe_samples = [s for s in samples if s.max_favorable_excursion is not None]
+    fade_y: list[int] = []
+    fade_prob: list[float] = []
+    for train_end, test_start, test_end in folds:
+        train_rows = [s for s in mfe_samples if s.asof_date <= train_end]
+        test_rows = [s for s in mfe_samples if test_start <= s.asof_date <= test_end]
+        if len(train_rows) < 20 or not test_rows:
+            continue
+        mf = LogisticModel(feature_names, l2=l2)
+        mf.fit([s.features for s in train_rows], [_is_fade(s) for s in train_rows])
+        fade_prob.extend(mf.predict_proba([s.features for s in test_rows]))
+        fade_y.extend(_is_fade(s) for s in test_rows)
+    fade_rate = (sum(fade_y) / len(fade_y)) if fade_y else 0.0
+    fade_auc = roc_auc(fade_y, fade_prob) if fade_y else None
+    fade_top_weights: list[dict[str, object]] = []
+    if len(mfe_samples) >= 20:
+        final_fade = LogisticModel(feature_names, l2=l2)
+        final_fade.fit([s.features for s in mfe_samples], [_is_fade(s) for s in mfe_samples])
+        fade_ranked = sorted(
+            zip(final_fade.feature_names, final_fade.weights),
+            key=lambda item: abs(item[1]),
+            reverse=True,
+        )
+        fade_top_weights = [{"feature": name, "weight": round(w, 4)} for name, w in fade_ranked[:8]]
+    fade_summary = {
+        "mfe_threshold_pct": round(FADE_MFE_THRESHOLD * 100, 1),
+        "oos_samples": len(fade_y),
+        "fade_rate": round(fade_rate, 4) if fade_y else None,
+        "oos_ml_auc": round(fade_auc, 4) if fade_auc is not None else None,
+        "oos_brier": round(brier_score(fade_y, fade_prob), 4) if fade_y else None,
+        "oos_naive_brier": round(brier_score(fade_y, [fade_rate] * len(fade_y)), 4) if fade_y else None,
+        "top_feature_weights": fade_top_weights,
+    }
+
     return {
         "samples": len(samples),
         "distinct_dates": distinct_dates,
         "wins": sum(s.target for s in samples),
         "samples_with_news": with_news,
         "samples_with_delivery": sum(1 for s in samples if s.features.get("deliv_pct") is not None),
+        "samples_with_microstructure": sum(1 for s in samples if s.features.get("upper_wick_ratio_5d") is not None),
         "oos_samples": len(oos_y),
         "oos_ml_auc": round(ml_auc, 4) if ml_auc is not None else None,
         "oos_baseline_auc": round(base_auc, 4) if base_auc is not None else None,
@@ -415,6 +466,7 @@ def evaluate_walk_forward(
         "top_quartile_avg_ret_pct": round(top_q_ret * 100, 2) if top_q_ret is not None else None,
         "bottom_quartile_avg_ret_pct": round(bot_q_ret * 100, 2) if bot_q_ret is not None else None,
         "positive_move_2pct": pos2_summary,
+        "fade_reversal": fade_summary,
         "verdict": verdict,
         "gate_notes": ready_reasons,
         "folds": fold_reports,
@@ -445,7 +497,8 @@ def load_labeled_samples(database_url: str, market: str) -> list[Sample]:
                        s.strength_score,
                        f.feature_values,
                        l.binary_target,
-                       l.realized_return
+                       l.realized_return,
+                       l.max_favorable_excursion
                   from public.ml_labels l
                   join public.ml_feature_snapshots f on f.id = l.feature_snapshot_id
                   join public.strong_swing_snapshots s on s.snapshot_id = f.candidate_snapshot_id
@@ -455,7 +508,7 @@ def load_labeled_samples(database_url: str, market: str) -> list[Sample]:
                 """,
                 (market,),
             )
-            for asof_date, asset_id, status, strength_score, raw_features, binary_target, realized_return in cur.fetchall():
+            for asof_date, asset_id, status, strength_score, raw_features, binary_target, realized_return, mfe in cur.fetchall():
                 fv = raw_features if isinstance(raw_features, dict) else json.loads(raw_features or "{}")
                 feats: dict[str, float | None] = {name: _to_float(fv.get(name)) for name in NUMERIC_FEATURES}
                 feats["strength_score"] = _to_float(strength_score)
@@ -468,6 +521,7 @@ def load_labeled_samples(database_url: str, market: str) -> list[Sample]:
                         target=int(binary_target),
                         realized_return=float(realized_return or 0.0),
                         features=feats,
+                        max_favorable_excursion=_to_float(mfe),
                     )
                 )
     return samples

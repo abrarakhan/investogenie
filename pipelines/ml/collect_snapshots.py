@@ -114,14 +114,76 @@ def load_point_in_time_news_features(cur, market: str, asset_id: str, data_cutof
     return defaults
 
 
+def compute_nse_microstructure_features(
+    bars: list[FeatureBar],
+    atr_pct: Decimal | None,
+    deliv_pct: float | None,
+    deliv_avg_10d: float | None,
+) -> dict[str, float | int | None]:
+    """Point-in-time NSE buyer/seller exhaustion & intraday fade features (zero look-ahead)."""
+    upper_wick_ratio_5d: float | None = None
+    fade_sessions_10d = 0
+    high_to_close_fade_atr: float | None = None
+    deliv_pct_vs_10d_avg: float | None = None
+    volume_weighted_close_loc_5d: float | None = None
+
+    if bars:
+        recent_5 = bars[-5:]
+        wicks: list[float] = []
+        vw_num = 0.0
+        vw_den = 0.0
+        for b in recent_5:
+            rng = float(b.high - b.low)
+            if rng > 0.0:
+                body_top = float(max(b.open, b.close))
+                wicks.append(max(0.0, (float(b.high) - body_top) / rng))
+                vol = float(b.volume)
+                if vol > 0.0:
+                    close_loc = (float(b.close) - float(b.low)) / rng
+                    vw_num += close_loc * vol
+                    vw_den += vol
+        if wicks:
+            upper_wick_ratio_5d = round(sum(wicks) / len(wicks), 4)
+        if vw_den > 0.0:
+            volume_weighted_close_loc_5d = round(vw_num / vw_den, 4)
+
+        start_idx = max(5, len(bars) - 10)
+        for idx in range(start_idx, len(bars)):
+            b = bars[idx]
+            rng = float(b.high - b.low)
+            if rng <= 0.0:
+                continue
+            prior_5_high = max(float(p.high) for p in bars[idx - 5:idx])
+            close_loc = (float(b.close) - float(b.low)) / rng
+            if float(b.high) > prior_5_high and close_loc < 0.50:
+                fade_sessions_10d += 1
+
+        latest = bars[-1]
+        if atr_pct is not None and atr_pct > Decimal("0") and latest.close > Decimal("0"):
+            atr = float(latest.close * atr_pct / Decimal("100"))
+            if atr > 0.0:
+                high_to_close_fade_atr = round(max(0.0, (float(latest.high) - float(latest.close)) / atr), 4)
+
+    if deliv_pct is not None and deliv_avg_10d is not None:
+        deliv_pct_vs_10d_avg = round(deliv_pct - deliv_avg_10d, 2)
+
+    return {
+        "upper_wick_ratio_5d": upper_wick_ratio_5d,
+        "fade_sessions_10d": fade_sessions_10d,
+        "high_to_close_fade_atr": high_to_close_fade_atr,
+        "deliv_pct_vs_10d_avg": deliv_pct_vs_10d_avg,
+        "volume_weighted_close_loc_5d": volume_weighted_close_loc_5d,
+    }
+
+
 def load_point_in_time_market_context(
     cur,
     market: str,
     asset_ids: list[str],
     market_date: str,
-) -> tuple[dict[str, tuple[float | None, float | None]], dict[str, float], set[str], float | None]:
+) -> tuple[dict[str, tuple[float | None, float | None, float | None]], dict[str, float], set[str], float | None]:
     """Batch-load zero-lookahead India delivery, Sector Thrust, Mid-Way, and market breadth."""
-    delivery_map: dict[str, tuple[float | None, float | None]] = {}
+    delivery_map: dict[str, tuple[float | None, float | None, float | None]] = {}
     thrust_map: dict[str, float] = {}
     midway_set: set[str] = set()
     breadth_pct: float | None = None
@@ -144,22 +206,26 @@ def load_point_in_time_market_context(
                 ), latest as (
                   select aid, date, deliv_pct, deliv_qty from recent where rn = 1 and date >= %s::date - interval '3 days'
                 ), base as (
-                  select aid, avg(deliv_qty) as avg_qty
+                  select aid,
+                         avg(deliv_qty) filter (where rn between 2 and 21) as avg_qty,
+                         avg(deliv_pct) filter (where rn between 2 and 11) as avg_deliv_pct_10d
                     from recent
-                   where rn between 2 and 21 and deliv_qty is not null
+                   where rn between 2 and 21
                    group by aid
                 )
                 select l.aid, l.deliv_pct,
-                       case when b.avg_qty > 0 and l.deliv_qty is not null then l.deliv_qty / b.avg_qty else null end as rel_deliv
+                       case when b.avg_qty > 0 and l.deliv_qty is not null then l.deliv_qty / b.avg_qty else null end as rel_deliv,
+                       b.avg_deliv_pct_10d
                   from latest l
                   left join base b on b.aid = l.aid
                 """,
                 (asset_ids, market_date, market_date, market_date),
             )
-            for aid, deliv_pct, rel_deliv in cur.fetchall():
+            for aid, deliv_pct, rel_deliv, avg_deliv_pct_10d in cur.fetchall():
                 delivery_map[aid] = (
                     round(float(deliv_pct), 2) if deliv_pct is not None else None,
                     round(float(rel_deliv), 3) if rel_deliv is not None else None,
+                    round(float(avg_deliv_pct_10d), 2) if avg_deliv_pct_10d is not None else None,
                 )
             cur.execute("release savepoint ml_ctx_deliv")
         except Exception:
@@ -283,7 +349,9 @@ def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple
                 )
                 continue
             features.update(load_point_in_time_news_features(cur, market, aid, snapshot["data_cutoff"], market_date))
-            deliv_pct, rel_deliv = delivery_map.get(aid, (None, None))
+            deliv_pct, rel_deliv, avg_deliv_pct_10d = delivery_map.get(aid, (None, None, None))
+            raw_atr_pct = metrics.get("atrPct")
+            atr_pct_dec = Decimal(str(raw_atr_pct)) if raw_atr_pct is not None and not isinstance(raw_atr_pct, bool) else None
             features.update({
                 "deliv_pct": deliv_pct,
                 "rel_deliv_20d": rel_deliv,
@@ -291,6 +359,7 @@ def collect(conn, scheduler_run_id: str, market: str, market_date: str) -> tuple
                 "sector_thrust_return_pct": thrust_map.get(aid, 0.0),
                 "midway_variant_active": 1 if aid in midway_set else 0,
                 "market_breadth_20d_pct": breadth_pct,
+                **compute_nse_microstructure_features(bars, atr_pct_dec, deliv_pct, avg_deliv_pct_10d),
             })
             average_value = metrics.get("averageTradedValue20")
             average_value_decimal = Decimal(str(average_value)) if average_value is not None else None

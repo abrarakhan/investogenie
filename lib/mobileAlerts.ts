@@ -8,6 +8,8 @@ import { markLiveMarketTargets } from "@/lib/liveMarketTargets";
 import { isMarketOpenNow } from "@/lib/market-calendar.mjs";
 import { getMobileAlertPreferences, type MobileAlertPreferences } from "@/lib/mobileAlertPreferences";
 import { getTrendContinuationCandidates, type TrendContinuationCandidate } from "@/features/trend-continuation/service";
+import { getTacticalRadar } from "@/lib/tacticalRadar";
+import { TACTICAL_BUCKET_META, type TacticalBucketKey, type TacticalRadarResult } from "@/lib/tacticalRadarTypes";
 import {
   seedMomentumBoth,
   seedStrongSwing,
@@ -30,7 +32,12 @@ export function shouldSendTradeAlert(previousSignature: string | null, nextSigna
 interface PushTokenRow { id: string; user_id: string; expo_push_token: string }
 interface AlertStateRow { last_signature: string }
 interface CandidateAlertStateRow { was_ready: boolean; last_status: string; last_sent_at: string | null }
-type CandidateEngine = "STRONG_SWING" | "MOMENTUM_IGNITION" | "MOMENTUM_IGNITION_V2" | "TREND_CONTINUATION";
+type CandidateEngine =
+  | "STRONG_SWING"
+  | "MOMENTUM_IGNITION"
+  | "MOMENTUM_IGNITION_V2"
+  | "TREND_CONTINUATION"
+  | "TACTICAL_RADAR";
 interface CandidateSignal {
   assetId: string;
   ticker: string;
@@ -48,11 +55,19 @@ interface CandidateSignal {
 
 export function candidateAlertAllowed(
   preferences: MobileAlertPreferences,
-  candidate: Pick<CandidateSignal, "midway">,
+  candidate: { midway?: boolean; engine?: CandidateEngine },
   marketOpen: boolean,
 ): boolean {
   if (preferences.quietHoursEnabled && !marketOpen) return false;
-  return candidate.midway ? preferences.midwaySetups : preferences.executionReady;
+  if (candidate.engine === "TACTICAL_RADAR") return preferences.tacticalRadarNew;
+  if (candidate.midway) return preferences.midwaySetups;
+  if (!preferences.executionReady) return false;
+  if (candidate.engine === "STRONG_SWING") return preferences.strongSwingReady;
+  if (candidate.engine === "MOMENTUM_IGNITION" || candidate.engine === "MOMENTUM_IGNITION_V2") {
+    return preferences.momentumV2Ready;
+  }
+  if (candidate.engine === "TREND_CONTINUATION") return preferences.trendContinuationReady;
+  return true;
 }
 
 export function tradeAlertAllowed(preferences: MobileAlertPreferences): boolean {
@@ -65,13 +80,19 @@ export function newsAlertAllowed(preferences: MobileAlertPreferences, marketOpen
   return true;
 }
 
-function mobileScreenForEngine(engine: CandidateEngine): "strong-swing" | "momentum-v2" | "trend-continuation" {
+function mobileScreenForEngine(
+  engine: CandidateEngine,
+): "strong-swing" | "momentum-v2" | "trend-continuation" | "tactical-radar" {
+  if (engine === "TACTICAL_RADAR") return "tactical-radar";
   if (engine === "TREND_CONTINUATION") return "trend-continuation";
   if (engine === "MOMENTUM_IGNITION_V2") return "momentum-v2";
   return "strong-swing";
 }
 
 function candidateAlertDestination(market: "IN" | "US", engine: CandidateEngine) {
+  if (engine === "TACTICAL_RADAR") {
+    return `/terminal/${market.toLowerCase()}/tactical-radar`;
+  }
   const section = engine === "STRONG_SWING" ? "strong-swing"
     : engine === "MOMENTUM_IGNITION" ? "momentum-ignition"
     : engine === "MOMENTUM_IGNITION_V2" ? "momentum-ignition-v2" : "trend-continuation";
@@ -81,7 +102,7 @@ function candidateAlertDestination(market: "IN" | "US", engine: CandidateEngine)
 async function sendExpoMessages(tokens: PushTokenRow[], message: {
   title: string;
   body: string;
-  screen: "ledger" | "strong-swing" | "momentum-v2" | "trend-continuation" | "news-swing";
+  screen: "ledger" | "strong-swing" | "momentum-v2" | "trend-continuation" | "tactical-radar" | "news-swing";
   market?: "IN" | "US";
 }) {
   if (!tokens.length) return [];
@@ -125,10 +146,11 @@ interface AlertRunCache {
   strong: Map<string, Promise<StrongSwingCandidate[]>>;
   momentum: Map<string, Promise<MomentumBothResult>>;
   trend: Map<string, Promise<TrendContinuationCandidate[]>>;
+  tactical: Map<string, Promise<TacticalRadarResult | null>>;
 }
 
 function createAlertRunCache(): AlertRunCache {
-  return { strong: new Map(), momentum: new Map(), trend: new Map() };
+  return { strong: new Map(), momentum: new Map(), trend: new Map(), tactical: new Map() };
 }
 
 function cachedByKey<T>(map: Map<string, Promise<T>>, key: string, compute: () => Promise<T>): Promise<T> {
@@ -162,12 +184,45 @@ async function candidateSignals(
     seedTrendContinuation(market, value);
     return value;
   };
-  const [strong, momentumBoth, continuation] = await Promise.all([
+  const computeTactical = async (): Promise<TacticalRadarResult | null> => {
+    try {
+      return await getTacticalRadar(market, userId, 15);
+    } catch (error) {
+      console.error("[mobile-alerts] tactical radar fetch failed:", error);
+      return null;
+    }
+  };
+  const [strong, momentumBoth, continuation, tactical] = await Promise.all([
     runCache ? cachedByKey(runCache.strong, sKey, computeStrong) : computeStrong(),
     runCache ? cachedByKey(runCache.momentum, sKey, computeMomentum) : computeMomentum(),
     runCache ? cachedByKey(runCache.trend, market, computeTrend) : computeTrend(),
+    runCache ? cachedByKey(runCache.tactical, `${userId}:${market}`, computeTactical) : computeTactical(),
   ]);
   const { legacy, v2 } = momentumBoth;
+  const tacticalSignals: CandidateSignal[] = [];
+  if (tactical) {
+    const seenTactical = new Set<string>();
+    const bucketOrder: TacticalBucketKey[] = [
+      "NEAR_TRIGGER",
+      tactical.context.favoredBucket,
+      "MID_TREND_PULLBACK",
+      "OVERSOLD_SNAPBACK",
+    ];
+    for (const bucket of bucketOrder) {
+      for (const item of tactical.buckets[bucket] ?? []) {
+        if (seenTactical.has(item.assetId)) continue;
+        seenTactical.add(item.assetId);
+        tacticalSignals.push({
+          assetId: item.assetId,
+          ticker: item.ticker,
+          engine: "TACTICAL_RADAR",
+          status: item.bucket,
+          ready: true,
+          quoteAsOf: tactical.generatedAt,
+        });
+      }
+    }
+  }
   const signals: CandidateSignal[] = [
     ...strong.map((candidate) => ({
       assetId: candidate.assetId, ticker: candidate.ticker, engine: "STRONG_SWING" as const,
@@ -197,6 +252,7 @@ async function candidateSignals(
         entry: candidate.entry, stop: candidate.stop, target: candidate.target,
       },
     })),
+    ...tacticalSignals,
   ];
   await markLiveMarketTargets(signals.map((candidate) => candidate.assetId), "strong_swing");
   return signals;
@@ -211,7 +267,7 @@ async function dispatchCandidateAlerts(
 ) {
   const candidates = await candidateSignals(market, userId, runCache);
   const readyByEngine = new Map<CandidateEngine, string[]>();
-  for (const engine of ["STRONG_SWING", "MOMENTUM_IGNITION", "MOMENTUM_IGNITION_V2", "TREND_CONTINUATION"] as const) {
+  for (const engine of ["STRONG_SWING", "MOMENTUM_IGNITION", "MOMENTUM_IGNITION_V2", "TREND_CONTINUATION", "TACTICAL_RADAR"] as const) {
     readyByEngine.set(engine, candidates.filter((candidate) => candidate.engine === engine && candidate.ready).map((candidate) => candidate.assetId));
     await workerQuery(
       `update public.mobile_candidate_alert_state set was_ready=false,last_seen_at=now()
@@ -236,19 +292,26 @@ async function dispatchCandidateAlerts(
       || previous[0]?.was_ready !== candidate.ready;
     let sentCount = 0;
     let failedCount = 0;
+    const engineLabel = candidate.engine === "STRONG_SWING" ? "Strong Swing"
+      : candidate.engine === "MOMENTUM_IGNITION" ? "Momentum Ignition"
+      : candidate.engine === "MOMENTUM_IGNITION_V2" ? "Momentum Ignition V2"
+      : candidate.engine === "TACTICAL_RADAR" ? "Tactical Radar"
+      : "Trend Continuation";
+    const tacticalBucketLabel = candidate.engine === "TACTICAL_RADAR"
+      ? (TACTICAL_BUCKET_META[candidate.status as TacticalBucketKey]?.shortLabel ?? "New setup")
+      : null;
+    const statusLabel = tacticalBucketLabel
+      ?? (candidate.status === "EXECUTION_READY" ? "Execution Ready"
+        : candidate.status === "TREND_CONTINUATION_READY" ? "Continuation Ready" : "Momentum Ready");
+    const browserKind = candidate.engine === "TACTICAL_RADAR" ? "TACTICAL_RADAR" : "CANDIDATE_READY";
     if (newlyReady && notificationAllowed) {
-      const engineLabel = candidate.engine === "STRONG_SWING" ? "Strong Swing"
-        : candidate.engine === "MOMENTUM_IGNITION" ? "Momentum Ignition"
-        : candidate.engine === "MOMENTUM_IGNITION_V2" ? "Momentum Ignition V2" : "Trend Continuation";
-      const statusLabel = candidate.status === "EXECUTION_READY" ? "Execution Ready"
-        : candidate.status === "TREND_CONTINUATION_READY" ? "Continuation Ready" : "Momentum Ready";
       await workerQuery(
         `insert into public.browser_notification_events
            (user_id,market,kind,asset_id,title,body,route,signature,market_date)
-         values($1,$2,'CANDIDATE_READY',$3,$4,$5,$6,$7,
+         values($1,$2,$3,$4,$5,$6,$7,$8,
            (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
          on conflict(user_id,signature,market_date) do nothing`,
-        [userId, market, candidate.assetId, `InvestoGenie: ${engineLabel} · ${statusLabel}`,
+        [userId, market, browserKind, candidate.assetId, `InvestoGenie: ${engineLabel} · ${statusLabel}`,
           `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open that section to review it.`,
           candidateAlertDestination(market, candidate.engine), `${candidate.engine}|${candidate.assetId}|${candidate.status}`],
       );
@@ -267,13 +330,8 @@ async function dispatchCandidateAlerts(
       );
     }
     if (transitioned && notificationAllowed) {
-      const engineLabel = candidate.engine === "STRONG_SWING" ? "Strong Swing"
-        : candidate.engine === "MOMENTUM_IGNITION" ? "Momentum Ignition"
-        : candidate.engine === "MOMENTUM_IGNITION_V2" ? "Momentum Ignition V2" : "Trend Continuation";
-      const statusLabel = candidate.status === "EXECUTION_READY" ? "Execution Ready"
-        : candidate.status === "TREND_CONTINUATION_READY" ? "Continuation Ready" : "Momentum Ready";
       const receipts = await sendExpoMessages(tokens, {
-        title: `InvestoGenie: ${statusLabel}`,
+        title: `InvestoGenie: ${engineLabel} · ${statusLabel}`,
         body: `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open ${engineLabel} to review it.`,
         screen: mobileScreenForEngine(candidate.engine), market,
       });

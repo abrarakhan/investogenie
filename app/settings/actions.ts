@@ -78,3 +78,52 @@ export async function saveBreezeAutoBuySettings(formData: FormData): Promise<voi
   revalidatePath("/settings");
   redirect("/settings?autoBuy=" + (enabled ? "enabled" : "disabled"));
 }
+
+export async function saveAlertPreferences(formData: FormData): Promise<void> {
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+
+  const strongSwingReady = formData.get("strong_swing_ready") === "on";
+  const momentumV2Ready = formData.get("momentum_v2_ready") === "on";
+  const trendContinuationReady = formData.get("trend_continuation_ready") === "on";
+  const tacticalRadarNew = formData.get("tactical_radar_new") === "on";
+  const midwaySetups = formData.get("midway_setups") === "on";
+  const ledgerRiskAlerts = formData.get("ledger_risk_alerts") === "on";
+  const newsHighImpact = formData.get("news_high_impact") === "on";
+  const quietHoursEnabled = formData.get("quiet_hours_enabled") === "on";
+  const executionReady = strongSwingReady || momentumV2Ready || trendContinuationReady;
+
+  await tenantQuery(user.id,
+    `insert into public.mobile_alert_preferences (
+       user_id, execution_ready, strong_swing_ready, momentum_v2_ready,
+       trend_continuation_ready, tactical_radar_new, midway_setups,
+       ledger_risk_alerts, news_high_impact, quiet_hours_enabled, updated_at
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+     on conflict (user_id) do update set
+       execution_ready = excluded.execution_ready,
+       strong_swing_ready = excluded.strong_swing_ready,
+       momentum_v2_ready = excluded.momentum_v2_ready,
+       trend_continuation_ready = excluded.trend_continuation_ready,
+       tactical_radar_new = excluded.tactical_radar_new,
+       midway_setups = excluded.midway_setups,
+       ledger_risk_alerts = excluded.ledger_risk_alerts,
+       news_high_impact = excluded.news_high_impact,
+       quiet_hours_enabled = excluded.quiet_hours_enabled,
+       updated_at = now()`,
+    [
+      user.id,
+      executionReady,
+      strongSwingReady,
+      momentumV2Ready,
+      trendContinuationReady,
+      tacticalRadarNew,
+      midwaySetups,
+      ledgerRiskAlerts,
+      newsHighImpact,
+      quietHoursEnabled,
+    ],
+  );
+
+  revalidatePath("/settings");
+  redirect("/settings?alerts=saved");
+}

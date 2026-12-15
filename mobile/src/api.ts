@@ -296,6 +296,10 @@ export async function logout(): Promise<void> {
 
 export interface MobileAlertPreferences {
   executionReady: boolean;
+  strongSwingReady: boolean;
+  momentumV2Ready: boolean;
+  trendContinuationReady: boolean;
+  tacticalRadarNew: boolean;
   midwaySetups: boolean;
   ledgerRiskAlerts: boolean;
   newsHighImpact: boolean;
