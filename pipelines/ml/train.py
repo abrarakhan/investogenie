@@ -483,6 +483,86 @@ def evaluate_walk_forward(
     }
 
 
+def _enrich_legacy_microstructure(cur, market: str, samples: list[Sample]) -> None:
+    """Read-only, zero-lookahead enrichment for immutable snapshots created before microstructure features."""
+    missing = [s for s in samples if s.features.get("upper_wick_ratio_5d") is None]
+    if not missing:
+        return
+    from decimal import Decimal
+    from collect_snapshots import compute_nse_microstructure_features
+    from features import FeatureBar
+
+    asset_ids = list({s.asset_id for s in missing})
+    min_date = min(s.asof_date for s in missing)
+    max_date = max(s.asof_date for s in missing)
+
+    # Batch-load daily_ohlcv once across all missing assets (25 days before min_date through max_date)
+    cur.execute(
+        """
+        select asset_id::text, date, open, high, low, close, volume
+          from public.daily_ohlcv
+         where asset_id = any(%s::uuid[])
+           and date >= %s::date - interval '35 days'
+           and date <= %s::date
+         order by asset_id, date asc
+        """,
+        (asset_ids, min_date, max_date),
+    )
+    bars_by_asset: dict[str, list[tuple[date, FeatureBar]]] = {}
+    for aid, d, o, h, l, c, v in cur.fetchall():
+        if o is None or h is None or l is None or c is None or v is None:
+            continue
+        bars_by_asset.setdefault(aid, []).append(
+            (d, FeatureBar(Decimal(str(c)), Decimal(str(o)), Decimal(str(h)), Decimal(str(l)), Decimal(str(v))))
+        )
+
+    deliv_by_asset: dict[str, list[tuple[date, float | None, float | None]]] = {}
+    if market == "IN":
+        cur.execute(
+            """
+            select asset_id::text, date, deliv_pct::float, deliv_qty::float
+              from public.daily_delivery_metrics
+             where asset_id = any(%s::uuid[])
+               and date >= %s::date - interval '45 days'
+               and date <= %s::date
+             order by asset_id, date asc
+            """,
+            (asset_ids, min_date, max_date),
+        )
+        for aid, d, dp, dq in cur.fetchall():
+            deliv_by_asset.setdefault(aid, []).append((d, dp, dq))
+
+    for s in missing:
+        hist = [b for d, b in bars_by_asset.get(s.asset_id, ()) if d <= s.asof_date][-20:]
+        if not hist:
+            continue
+        deliv_pct = s.features.get("deliv_pct")
+        avg_deliv_10d: float | None = None
+        if market == "IN":
+            d_hist = [(d, dp, dq) for d, dp, dq in deliv_by_asset.get(s.asset_id, ()) if d <= s.asof_date]
+            if d_hist:
+                latest_d, latest_dp, latest_dq = d_hist[-1]
+                if (s.asof_date - latest_d).days <= 3:
+                    if deliv_pct is None and latest_dp is not None:
+                        deliv_pct = round(latest_dp, 2)
+                        s.features["deliv_pct"] = deliv_pct
+                    prior_pcts = [dp for _, dp, _ in d_hist[-11:-1] if dp is not None]
+                    if prior_pcts:
+                        avg_deliv_10d = round(sum(prior_pcts) / len(prior_pcts), 2)
+                    if s.features.get("rel_deliv_20d") is None and latest_dq is not None:
+                        prior_qtys = [dq for _, _, dq in d_hist[-21:-1] if dq is not None]
+                        if prior_qtys:
+                            avg_q = sum(prior_qtys) / len(prior_qtys)
+                            if avg_q > 0:
+                                s.features["rel_deliv_20d"] = round(latest_dq / avg_q, 3)
+        raw_atr = s.features.get("atr_pct")
+        atr_dec = Decimal(str(raw_atr)) if raw_atr is not None else None
+        extra = compute_nse_microstructure_features(hist, atr_dec, deliv_pct, avg_deliv_10d)
+        for k, v in extra.items():
+            if s.features.get(k) is None and v is not None:
+                s.features[k] = float(v)
+
+
 def load_labeled_samples(database_url: str, market: str) -> list[Sample]:
     import psycopg2
 
@@ -524,6 +604,7 @@ def load_labeled_samples(database_url: str, market: str) -> list[Sample]:
                         max_favorable_excursion=_to_float(mfe),
                     )
                 )
+            _enrich_legacy_microstructure(cur, market, samples)
     return samples
 
 
