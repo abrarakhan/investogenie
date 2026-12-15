@@ -1,6 +1,17 @@
 import { tenantQuery } from "@/lib/db";
 
-export type CandidateSignalEngine = "STRONG_SWING" | "MOMENTUM_IGNITION" | "MOMENTUM_IGNITION_V2" | "TREND_CONTINUATION";
+export const READY_HISTORY_ENGINES = {
+  STRONG_SWING: { label: "Strong Swing", anchor: "strong-swing" },
+  MOMENTUM_IGNITION: { label: "Momentum Ignition", anchor: "momentum-ignition" },
+  MOMENTUM_IGNITION_V2: { label: "Momentum Ignition V2", anchor: "momentum-ignition-v2" },
+  TREND_CONTINUATION: { label: "Trend Continuation", anchor: "trend-continuation" },
+} as const;
+
+export type CandidateSignalEngine = keyof typeof READY_HISTORY_ENGINES;
+
+export function isReadyHistoryEngine(engine: string): engine is CandidateSignalEngine {
+  return Object.hasOwn(READY_HISTORY_ENGINES, engine);
+}
 
 export interface ReadySignalHistoryRow {
   assetId: string;
@@ -28,7 +39,7 @@ export async function getTodayReadySignalHistory(
     `with todays as materialized (
        select o.*
          from public.candidate_signal_observations o
-        where o.user_id=$1 and o.market=$2
+        where o.user_id=$1 and o.market=$2 and o.engine=any($3::text[])
           and (o.observed_at at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date
             = (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date
      ), first_ready as (
@@ -51,7 +62,7 @@ export async function getTodayReadySignalHistory(
        left join public.mobile_candidate_alert_state s
          on s.user_id=$1 and s.market=$2 and s.engine=f.engine and s.asset_id=f.asset_id
       order by f.observed_at desc,a.ticker`,
-    [userId, market],
+    [userId, market, Object.keys(READY_HISTORY_ENGINES)],
   );
   return rows.map((row) => ({
     assetId: row.asset_id,
