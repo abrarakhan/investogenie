@@ -12,8 +12,6 @@ import { getPendingOrders } from "@/lib/swingPendingOrders";
 import PendingOrders from "@/components/trade-ledger/PendingOrders";
 import { markLiveMarketTargets } from "@/lib/liveMarketTargets";
 import { getBreezeReconciliation } from "@/lib/breeze/broker";
-import { getBreezeLedgerActivity } from "@/lib/breeze/ledgerActivity";
-import BreezeLedgerActivity from "@/components/trade-ledger/BreezeLedgerActivity";
 import BreezeReconciliationPanel from "@/components/trade-ledger/BreezeReconciliationPanel";
 
 export const dynamic = "force-dynamic";
@@ -29,12 +27,11 @@ export default async function SwingTradeLedgerPage({ params, searchParams }: {
   if (!user) redirect("/login");
   const raw = await searchParams;
   const defaults = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, Array.isArray(value) ? value[0] : value]));
-  const [trades, pendingOrders, newsConfig, breeze, brokerActivity] = await Promise.all([
+  const [trades, pendingOrders, newsConfig, breeze] = await Promise.all([
     getSwingTradeLedger(user.id, market),
     getPendingOrders(user.id, market),
     getActiveNewsConfigs(),
     market === "IN" ? getBreezeReconciliation(user.id) : Promise.resolve(null),
-    market === "IN" ? getBreezeLedgerActivity(user.id) : Promise.resolve([]),
   ]);
   if (market === "IN") {
     await markLiveMarketTargets(
@@ -57,7 +54,6 @@ export default async function SwingTradeLedgerPage({ params, searchParams }: {
     >
       <LedgerAutoRefresh market={market} />
       <MarketDataAutoRefresh market={market} assetIds={trades.filter((trade) => trade.status === "OPEN").map((trade) => trade.assetId)} />
-      {(breeze?.configured || brokerActivity.length > 0) && <BreezeLedgerActivity rows={brokerActivity} />}
       {breeze && <BreezeReconciliationPanel data={breeze} />}
       <PendingOrders market={market} orders={pendingOrders} />
       <SwingTradeLedger market={market} trades={trades} defaults={defaults} />
