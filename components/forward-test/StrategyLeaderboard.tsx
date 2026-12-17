@@ -72,7 +72,7 @@ export default function StrategyLeaderboard({ rows }: { rows: LeaderboardRow[] }
   const near = ranked.filter((r) => r.verdict === "NEAR_BREAKEVEN");
 
   return (
-    <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+    <section className="min-w-0 space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
       <div>
         <p className="text-xs uppercase tracking-[0.22em] text-[var(--ig-accent)]">Strategy leaderboard</p>
         <h2 className="mt-2 text-2xl font-black">Which strategies are making money</h2>
@@ -89,8 +89,8 @@ export default function StrategyLeaderboard({ rows }: { rows: LeaderboardRow[] }
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="min-w-0 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
           <p className="text-[11px] uppercase tracking-wider text-white/40">Top ranked</p>
           <p className="mt-1 text-lg font-bold">{best?.primary ? strategyName(best.strategy) : "—"}</p>
           {best?.primary && (
@@ -99,21 +99,21 @@ export default function StrategyLeaderboard({ rows }: { rows: LeaderboardRow[] }
             </p>
           )}
         </div>
-        <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+        <div className="min-w-0 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
           <p className="text-[11px] uppercase tracking-wider text-white/40">Profitable on an established sample</p>
           <p className="mt-1 text-lg font-bold">{profitable.length}</p>
-          <p className="truncate text-xs text-white/45">{profitable.map((r) => strategyName(r.strategy)).join(", ") || "None yet"}</p>
-          {early.length > 0 && <p className="mt-1 truncate text-[11px] text-white/35">Early positive: {early.map((r) => strategyName(r.strategy)).join(", ")}</p>}
+          <p className="break-words text-xs text-white/45">{profitable.map((r) => strategyName(r.strategy)).join(", ") || "None yet"}</p>
+          {early.length > 0 && <p className="mt-1 break-words text-[11px] text-white/35">Early positive: {early.map((r) => strategyName(r.strategy)).join(", ")}</p>}
         </div>
-        <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+        <div className="min-w-0 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
           <p className="text-[11px] uppercase tracking-wider text-white/40">Closest to profit</p>
           <p className="mt-1 text-lg font-bold">{near.length}</p>
-          <p className="truncate text-xs text-white/45">{near.map((r) => strategyName(r.strategy)).join(", ") || "None"}</p>
+          <p className="break-words text-xs text-white/45">{near.map((r) => strategyName(r.strategy)).join(", ") || "None"}</p>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-white/8">
-        <div className="overflow-x-auto">
+      <div className="min-w-0 overflow-hidden rounded-2xl border border-white/8">
+        <div className="overflow-x-auto" role="region" aria-label="Strategy rankings" tabIndex={0}>
           <table className="w-full min-w-[980px] text-sm">
             <thead className="bg-white/[0.035] text-left text-[11px] uppercase tracking-wider text-white/40">
               <tr>

@@ -37,7 +37,7 @@ export default async function ForwardTestPage({
       title="Strategy Tests"
       subtitle="Compare true forward cohorts with backward-looking outcomes from recorded production signals."
     >
-      <div className="space-y-8">
+      <div className="min-w-0 space-y-8">
         <StrategyLeaderboard rows={leaderboard} />
         <ForwardTestDashboard scorecard={scorecard} positions={positions} />
         <RetrospectiveDashboard rows={retrospective} />
