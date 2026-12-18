@@ -55,6 +55,9 @@ export default async function TopPicksPage({
       title="Today's Top Picks"
       subtitle="One unified shortlist — the app checks market health, filters out already-extended spikes, and explains why each stock qualified."
     >
+      {data.picks.length > 0 && !data.picks.some((pick) => pick.cappedEntry?.state === "Entry zone") && (
+        <p className="mb-4 text-sm text-white/65">No verified entries inside the price cap.</p>
+      )}
       <div className="space-y-6">
         {/* Market Health Banner */}
         <section className={`rounded-2xl border p-5 sm:p-6 ${statusStyles}`}>
@@ -133,7 +136,8 @@ export default async function TopPicksPage({
                     </div>
                     <div className="text-right">
                       <div className="text-lg font-extrabold text-white">
-                        {formatPrice(pick.price, market)}
+                        {formatPrice(pick.cappedEntry?.ask ?? pick.price, market)}
+                        {pick.cappedEntry?.ask != null && <span className="ml-1 text-xs text-white/55">ask</span>}
                       </div>
                       <div className="mt-0.5 text-xs font-semibold text-white/55">
                         Score <span className="text-amber-300">{pick.score}</span>/100
@@ -143,26 +147,30 @@ export default async function TopPicksPage({
 
                   {/* Plain-English One-Liner */}
                   <p className="mt-3 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm font-medium text-white/90">
-                    {pick.headline}
+                    {pick.cappedEntry?.state ?? "Watch only"} · {pick.headline}
                   </p>
 
                   {/* 4-Box Plan Strip */}
                   <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Entry Level</div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Trigger</div>
                       <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.entryPrice, market)}</div>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Maximum Entry</div>
+                      <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.cappedEntry?.maximumEntry ?? null, market)}</div>
                     </div>
                     <div className="rounded-xl border border-white/10 bg-black/30 p-3">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Stop Loss</div>
                       <div className="mt-1 text-sm font-bold text-rose-300">
-                        {pick.stopLoss !== null ? formatPrice(pick.stopLoss, market) : "Regime Shield"}
+                        {pick.stopLoss !== null ? formatPrice(pick.stopLoss, market) : "—"}
                       </div>
                       {pick.stopRiskPct !== null && (
                         <div className="text-[10px] text-rose-200/70">-{pick.stopRiskPct.toFixed(1)}% risk</div>
                       )}
                     </div>
                     <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Target / Exit</div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Resistance</div>
                       <div className="mt-1 text-sm font-bold text-emerald-300">
                         {pick.targetPrice !== null ? formatPrice(pick.targetPrice, market) : "Bi-Weekly"}
                       </div>
@@ -174,7 +182,7 @@ export default async function TopPicksPage({
                   </div>
 
                   {/* Why This Stock Was Picked */}
-                  <div className="mt-4">
+                  {pick.whyPicked.length > 0 && <div className="mt-4">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-white/55">
                       Why this stock was picked
                     </h4>
@@ -186,7 +194,7 @@ export default async function TopPicksPage({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Exit & Risk Footer */}

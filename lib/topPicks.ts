@@ -3,6 +3,7 @@ import { getTacticalRadar } from "@/lib/tacticalRadar";
 import { getMomentumRotationSleeve } from "@/lib/momentumRotation";
 import { getStrongSwingCandidates } from "@/features/strong-swing/service";
 import { getUserSwingSettings } from "@/lib/settings";
+import { getCappedEntries, type CappedEntry } from "@/lib/cappedEntry";
 import type { MarketId } from "@/lib/types";
 
 export type TopPickCategory =
@@ -23,7 +24,8 @@ export interface TopPickItem {
   score: number;
   price: number;
   changePct: number | null;
-  entryPrice: number;
+  entryPrice: number | null;
+  cappedEntry?: CappedEntry;
   stopLoss: number | null;
   stopRiskPct: number | null;
   targetPrice: number | null;
@@ -88,12 +90,12 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
     tone = "CASH";
     label = "Defensive · Protect Cash";
     headline = `${benchTicker} is below its 50-day average — capital protection comes first.`;
-    guidance = "Pause new breakouts and Core Rotation entries until the index reclaims its 50-day average. Only the sharpest uptrend dip snapbacks are shown below.";
-  } else if (benchAbove50 === true && (breadthPct === null || breadthPct >= 52)) {
+    guidance = "Pause new breakouts and Core Rotation entries until the index reclaims its 50-day average. Pullbacks remain visible for a reclaim within the maximum entry.";
+  } else if (benchAbove50 === true && breadthPct !== null && breadthPct >= 52) {
     tone = "GOOD";
     label = "Market Healthy · Normal Mode";
     headline = `${benchTicker} is above its 50-day average with supportive market breadth.`;
-    guidance = "Both Core Bi-Weekly Leaders and Active Swing picks (Snapbacks, Coiled Pullbacks, and Fresh Strong Swings) are active.";
+    guidance = "Review pullback reclaims and fresh breakouts inside the entry zone.";
   }
 
   const snapbackPicks: TopPickItem[] = [];
@@ -105,7 +107,7 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
     if (item.return5d !== null && item.return5d < 0) {
       why.push(`Short-term washout gives a better entry: pulled back ${item.return5d.toFixed(1)}% over the last 5 sessions instead of forcing you to chase a high.`);
     } else {
-      why.push(`Short-term selling pressure (RSI ${item.rsi14 ?? "--"}) has cooled the stock down into a high-probability bounce zone.`);
+      why.push(`Short-term selling pressure (RSI ${item.rsi14 ?? "--"}) has cooled the stock down into a potential bounce setup.`);
     }
     why.push(`Simple, fast exit plan: exit as soon as a day closes above the previous day's high (or after 7 sessions max).`);
     snapbackPicks.push({
@@ -128,7 +130,7 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
       holdingHorizon: "2–7 trading days",
       headline: "Strong uptrend stock on a short-term dip — buying weakness instead of chasing strength.",
       whyPicked: why,
-      riskWatch: `Hard invalidation below ${item.invalidationStop.toFixed(2)} (-${item.riskPct.toFixed(1)}% max risk).`,
+      riskWatch: `Hard invalidation below ${item.invalidationStop.toFixed(2)} (-${item.riskPct.toFixed(1)}% planned risk).`,
       metrics: {
         return5d: item.return5d,
         return20d: item.return20d,
@@ -178,7 +180,7 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
   }
 
   const strongPicks: TopPickItem[] = [];
-  if (tone !== "CASH") {
+  if (strongCandidates.length) {
     for (const c of strongCandidates) {
       if (c.status !== "EXECUTION_READY" && c.status !== "WAIT_FOR_ENTRY") continue;
       const ret5 = typeof c.fiveDayReturnPct === "number" ? c.fiveDayReturnPct : null;
@@ -243,19 +245,19 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
         score: Math.min(95, Math.round(65 + p.riskAdjScore * 2)),
         price: p.price,
         changePct: null,
-        entryPrice: p.price,
+        entryPrice: null,
         stopLoss: null,
         stopRiskPct: null,
         targetPrice: null,
         exitRule: "Review every 10 trading sessions (or exit to cash if index < 50DMA)",
         holdingHorizon: "Bi-weekly rotation",
-        headline: "Top-5 liquid leader with smooth gains and low volatility — designed for steady compounding without daily stop-outs.",
+        headline: "Top-5 liquid leader with smooth gains and low volatility — a candidate for periodic rotation.",
         whyPicked: [
           `Smooth, steady trend: gained +${p.return60dPct.toFixed(1)}% over the last 60 sessions with low daily swings (${p.volatility20dPct.toFixed(2)}% daily volatility).`,
           `Not chasing a spike: trading +${p.distanceSma20Pct.toFixed(1)}% from its 20-day average (well within the 15% safety cap).`,
           `Low maintenance: equal-weight (${p.targetWeightPct.toFixed(0)}% of core sleeve), reviewed once every 2 weeks while ${benchTicker} stays above its 50-day average.`,
         ],
-        riskWatch: `Moves automatically to cash if ${benchTicker} drops below its 50-day average (${benchSma50?.toFixed(2) ?? "--"}).`,
+        riskWatch: `Rotation becomes watch-only if ${benchTicker} drops below its 50-day average (${benchSma50?.toFixed(2) ?? "--"}).`,
         metrics: {
           return5d: null,
           return20d: null,
@@ -267,27 +269,44 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
     }
   }
 
-  // Assemble the unified Top 5 list ordered by what works best in the current market regime
-  const orderedPools =
-    tone === "CASH"
-      ? [snapbackPicks]
-      : tone === "GOOD"
-        ? [strongPicks, coiledPicks, snapbackPicks, corePicks]
-        : [snapbackPicks, coiledPicks, strongPicks, corePicks];
-
+  const pools = [coiledPicks, snapbackPicks, strongPicks, corePicks];
+  const scan = pools.flat().filter((pick) => pick.category !== "CORE_LEADER");
+  const levels = await getCappedEntries(market, scan.map((pick) => ({
+    assetId: pick.assetId,
+    mode: pick.category === "EARLY_STRONG_SWING" ? "breakout" : "pullback",
+    trigger: pick.entryPrice,
+    stop: pick.stopLoss,
+    setupReady: pick.category !== "EARLY_STRONG_SWING"
+      || (pick.categoryLabel === "Fresh Strong Swing" && tactical?.context.regime !== "DEFENSIVE"),
+  }))).catch((error) => {
+    console.error("[top-picks] entry verification failed:", error);
+    return [];
+  });
+  for (const [index, pick] of scan.entries()) {
+    const level = levels[index];
+    pick.cappedEntry = level;
+    pick.entryPrice = level?.trigger ?? null;
+    pick.stopLoss = level?.stop ?? null;
+    pick.targetPrice = level?.resistance ?? null;
+    pick.stopRiskPct = null;
+    pick.exitRule = "Review at resistance or structural invalidation";
+    pick.riskWatch = "Recheck the live ask against the maximum entry before acting.";
+    pick.whyPicked = pick.metrics.return5d === null ? [] : [
+      `Price change over five completed sessions: ${pick.metrics.return5d.toFixed(1)}%.`,
+    ];
+    pick.headline = level?.state === "Entry zone"
+      ? "Price is within the capped entry zone at the verified quote."
+      : "Watch for a confirmed entry within the price cap.";
+  }
   const picks: TopPickItem[] = [];
   const seen = new Set<string>();
-  const maxPerPool = tone === "CASH" ? 3 : 2;
-  for (const pool of orderedPools) {
-    let added = 0;
-    for (const item of pool) {
-      if (seen.has(item.ticker)) continue;
-      seen.add(item.ticker);
-      picks.push(item);
-      added += 1;
-      if (added >= maxPerPool || picks.length >= 6) break;
-    }
-    if (picks.length >= 6) break;
+  const ordered = pools.flatMap((pool) => pool.filter((p) => p.cappedEntry?.state === "Entry zone"))
+    .concat(pools.flatMap((pool) => pool.filter((p) => p.cappedEntry?.state !== "Entry zone").slice(0, 2)));
+  for (const pick of ordered) {
+    if (seen.has(pick.ticker)) continue;
+    seen.add(pick.ticker);
+    picks.push(pick);
+    if (picks.length === 6) break;
   }
 
   return {

@@ -1405,7 +1405,9 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
     score: `${pick.score}/100`,
     metrics: [
       { label: "Price", value: fmt(pick.price) },
-      { label: "Entry", value: fmt(pick.entryPrice) },
+      { label: "Trigger", value: fmt(pick.entryPrice) },
+      { label: "Maximum entry", value: fmt(pick.cappedEntry?.maximumEntry ?? null) },
+      { label: "Live ask", value: fmt(pick.cappedEntry?.ask ?? null) },
       {
         label: "Stop",
         value: pick.stopLoss !== null
@@ -1414,14 +1416,14 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
         tone: "negative",
       },
       {
-        label: "Target / Exit",
+        label: "Resistance",
         value: pick.targetPrice !== null ? fmt(pick.targetPrice) : "Bi-Weekly",
         tone: "positive",
       },
     ],
     footer: `Horizon: ${pick.holdingHorizon} · ${pick.exitRule}`,
     chartTicker: pick.ticker,
-    guidance: pick.headline,
+    guidance: `${pick.cappedEntry?.state ?? "Watch only"} · ${pick.headline}`,
     sections: [
       {
         title: "Why this stock was picked",
@@ -1446,7 +1448,7 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
     title: "Today's Top Picks",
     subtitle: data.marketStatus.headline,
     generatedAt: data.generatedAt,
-    summary: `${data.marketStatus.label} · ${cards.length} curated picks`,
+    summary: `${data.marketStatus.label} · ${data.picks.filter((pick) => pick.cappedEntry?.state === "Entry zone").length} in entry zone`,
     notice: data.marketStatus.guidance,
     options: [],
     searchable: false,

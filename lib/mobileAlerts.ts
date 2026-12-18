@@ -1,3 +1,4 @@
+import { getCappedEntries } from "@/lib/cappedEntry";
 import { workerQuery } from "@/lib/db";
 import { getMomentumBothCandidates, type MomentumBothResult } from "@/features/momentum/service";
 import { getUserSwingSettings, type SwingSettings } from "@/lib/settings";
@@ -47,6 +48,7 @@ interface CandidateSignal {
   earlyWatch?: boolean;
   midway?: boolean;
   quoteAsOf: string | null;
+  maximumEntry?: number;
   execution?: {
     price: number | null; quoteAt: string | null;
     entry: number | null; stop: number | null; target: number | null;
@@ -102,7 +104,7 @@ function candidateAlertDestination(market: "IN" | "US", engine: CandidateEngine)
 async function sendExpoMessages(tokens: PushTokenRow[], message: {
   title: string;
   body: string;
-  screen: "ledger" | "strong-swing" | "momentum-v2" | "trend-continuation" | "tactical-radar" | "news-swing";
+  screen: "ledger" | "strong-swing" | "momentum-v2" | "trend-continuation" | "tactical-radar" | "news-swing" | "top-picks";
   market?: "IN" | "US";
 }) {
   if (!tokens.length) return [];
@@ -186,7 +188,7 @@ async function candidateSignals(
   };
   const computeTactical = async (): Promise<TacticalRadarResult | null> => {
     try {
-      return await getTacticalRadar(market, userId, 15);
+      return await getTacticalRadar(market, userId, market === "IN" ? 10 : 15);
     } catch (error) {
       console.error("[mobile-alerts] tactical radar fetch failed:", error);
       return null;
@@ -202,14 +204,11 @@ async function candidateSignals(
   const tacticalSignals: CandidateSignal[] = [];
   if (tactical) {
     const seenTactical = new Set<string>();
-    const bucketOrder: TacticalBucketKey[] = [
-      "NEAR_TRIGGER",
-      tactical.context.favoredBucket,
-      "MID_TREND_PULLBACK",
-      "OVERSOLD_SNAPBACK",
-    ];
+    const bucketOrder: TacticalBucketKey[] = market === "IN"
+      ? ["MID_TREND_PULLBACK", "OVERSOLD_SNAPBACK"]
+      : ["NEAR_TRIGGER", tactical.context.favoredBucket, "MID_TREND_PULLBACK", "OVERSOLD_SNAPBACK"];
     for (const bucket of bucketOrder) {
-      for (const item of tactical.buckets[bucket] ?? []) {
+      for (const item of (tactical.buckets[bucket] ?? []).slice(0, market === "IN" ? 4 : undefined)) {
         if (seenTactical.has(item.assetId)) continue;
         seenTactical.add(item.assetId);
         tacticalSignals.push({
@@ -254,6 +253,30 @@ async function candidateSignals(
     })),
     ...tacticalSignals,
   ];
+  if (market === "IN") {
+    const cappedSignals = signals.filter((candidate) =>
+      candidate.engine === "STRONG_SWING" || candidate.engine === "TACTICAL_RADAR");
+    const strongByAsset = new Map(strong.map((candidate) => [candidate.assetId, candidate]));
+    const entryChecks = await getCappedEntries(market, cappedSignals.filter((candidate) => candidate.ready)
+      .map((candidate) => ({
+        assetId: candidate.assetId,
+        mode: candidate.engine === "TACTICAL_RADAR" ? "pullback" : "breakout",
+        trigger: strongByAsset.get(candidate.assetId)?.strongEntry,
+        stop: strongByAsset.get(candidate.assetId)?.strongStop,
+      }))).catch((error) => {
+        console.error("[mobile-alerts] capped entry verification failed:", error);
+        return [];
+      });
+    let index = 0;
+    for (const candidate of cappedSignals) {
+      if (!candidate.ready) continue;
+      const check = entryChecks[index++];
+      candidate.ready = check?.state === "Entry zone"
+        && (candidate.engine !== "STRONG_SWING" || tactical?.context.regime !== "DEFENSIVE");
+      if (candidate.ready && check.maximumEntry !== null) candidate.maximumEntry = check.maximumEntry;
+    }
+    signals.sort((a, b) => Number(b.engine === "TACTICAL_RADAR") - Number(a.engine === "TACTICAL_RADAR"));
+  }
   await markLiveMarketTargets(signals.map((candidate) => candidate.assetId), "strong_swing");
   return signals;
 }
@@ -266,6 +289,7 @@ async function dispatchCandidateAlerts(
   preferences: MobileAlertPreferences,
 ) {
   const candidates = await candidateSignals(market, userId, runCache);
+  const marketOpen = isMarketOpenNow(market);
   const readyByEngine = new Map<CandidateEngine, string[]>();
   for (const engine of ["STRONG_SWING", "MOMENTUM_IGNITION", "MOMENTUM_IGNITION_V2", "TREND_CONTINUATION", "TACTICAL_RADAR"] as const) {
     readyByEngine.set(engine, candidates.filter((candidate) => candidate.engine === engine && candidate.ready).map((candidate) => candidate.assetId));
@@ -279,7 +303,7 @@ async function dispatchCandidateAlerts(
   let alerts = 0;
   let delivered = 0;
   for (const candidate of candidates) {
-    const notificationAllowed = candidateAlertAllowed(preferences, candidate, isMarketOpenNow(market));
+    const notificationAllowed = candidateAlertAllowed(preferences, candidate, marketOpen);
     const previous = await workerQuery<CandidateAlertStateRow>(
       `select was_ready,last_status,last_sent_at from public.mobile_candidate_alert_state
         where user_id=$1 and market=$2 and engine=$3 and asset_id=$4`,
@@ -303,6 +327,12 @@ async function dispatchCandidateAlerts(
     const statusLabel = tacticalBucketLabel
       ?? (candidate.status === "EXECUTION_READY" ? "Execution Ready"
         : candidate.status === "TREND_CONTINUATION_READY" ? "Continuation Ready" : "Momentum Ready");
+    const entryCap = candidate.maximumEntry;
+    const title = entryCap === undefined ? `InvestoGenie: ${engineLabel} · ${statusLabel}`
+      : `InvestoGenie: ${candidate.engine === "TACTICAL_RADAR" ? "Pullback reclaimed" : "Fresh breakout"} · Entry zone`;
+    const messageBody = entryCap === undefined
+      ? `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open that section to review it.`
+      : `${candidate.ticker} · maximum entry ${market === "IN" ? "₹" : "$"}${entryCap.toFixed(2)}. Recheck the live ask in Top Picks.`;
     const browserKind = candidate.engine === "TACTICAL_RADAR" ? "TACTICAL_RADAR" : "CANDIDATE_READY";
     if (newlyReady && notificationAllowed) {
       await workerQuery(
@@ -311,9 +341,8 @@ async function dispatchCandidateAlerts(
          values($1,$2,$3,$4,$5,$6,$7,$8,
            (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
          on conflict(user_id,signature,market_date) do nothing`,
-        [userId, market, browserKind, candidate.assetId, `InvestoGenie: ${engineLabel} · ${statusLabel}`,
-          `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open that section to review it.`,
-          candidateAlertDestination(market, candidate.engine), `${candidate.engine}|${candidate.assetId}|${candidate.status}`],
+        [userId, market, browserKind, candidate.assetId, title, messageBody,
+          entryCap === undefined ? candidateAlertDestination(market, candidate.engine) : `/terminal/${market.toLowerCase()}/top-picks`, `${candidate.engine}|${candidate.assetId}|${candidate.status}`],
       );
     }
     if (candidate.earlyWatch === true && notificationAllowed) {
@@ -331,9 +360,9 @@ async function dispatchCandidateAlerts(
     }
     if (transitioned && notificationAllowed) {
       const receipts = await sendExpoMessages(tokens, {
-        title: `InvestoGenie: ${engineLabel} · ${statusLabel}`,
-        body: `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open ${engineLabel} to review it.`,
-        screen: mobileScreenForEngine(candidate.engine), market,
+        title,
+        body: messageBody,
+        screen: entryCap === undefined ? mobileScreenForEngine(candidate.engine) : "top-picks", market,
       });
       ({ sentCount, failedCount } = await recordDisabledTokens(tokens, receipts));
       alerts += 1;

@@ -7,6 +7,7 @@ import math
 import sys
 
 from strategy_math.common import Bar
+from strategy_math.capped_entry import assess as assess_capped_entry
 from strategy_math.strong_swing import assess as assess_strong_swing
 from strategy_math.momentum import assess_both as assess_momentum
 from strategy_math.trend_execution import assess as assess_trend_execution
@@ -45,7 +46,9 @@ def _dispatch(request: dict) -> dict:
         if isinstance(shared.get("benchmarkBars"), list):
             shared = {**shared, "benchmarkBars": [Bar.from_json(item) for item in shared["benchmarkBars"]]}
         inputs = [{**shared, **item} if isinstance(item, dict) else item for item in inputs]
-    if engine == "strong_swing":
+    if engine == "capped_entry":
+        results = [assess_capped_entry(item) for item in inputs]
+    elif engine == "strong_swing":
         results = [assess_strong_swing(item) for item in inputs]
         status_order = {"EXECUTION_READY": 0, "WAIT_FOR_ENTRY": 1, "WATCHLIST": 2, "UNVERIFIED": 3, "RISK_OFF": 4, "INVALIDATED": 5}
         order = sorted(range(len(results)), key=lambda index: (
