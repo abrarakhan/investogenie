@@ -12,6 +12,7 @@ const CACHEABLE_SCREENS = new Set([
   "home",
   "market",
   "stock-screener",
+  "top-picks",
   "swing",
   "strong-swing",
   "momentum-v2",

@@ -12,6 +12,7 @@ export interface MobileFeatureEntry {
 export const MOBILE_FEATURES: MobileFeatureEntry[] = [
   { key: "market", title: "Market Overview", tabLabel: "Market", kind: "cards" },
   { key: "stock-screener", title: "Stock Screener", tabLabel: "Screener", kind: "cards" },
+  { key: "top-picks", title: "Today's Top Picks", tabLabel: "Top Picks", kind: "cards" },
   { key: "swing", title: "Swing Candidates", tabLabel: "Swing", kind: "cards" },
   { key: "strong-swing", title: "Strong Swing", tabLabel: "Strong", kind: "cards" },
   { key: "momentum-v2", title: "Momentum Ignition V2", tabLabel: "Momentum", kind: "cards" },

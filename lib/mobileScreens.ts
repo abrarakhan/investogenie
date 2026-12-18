@@ -41,6 +41,7 @@ import { getConsolidatedIndiaHoldings } from "@/lib/portfolioHoldings";
 import { getStrategyLeaderboard, type LeaderboardRow } from "@/lib/strategyLeaderboard";
 import { getForwardTestScorecard } from "@/lib/forwardTest";
 import { getStrategyRetrospectiveScorecards } from "@/lib/strategyRetrospective";
+import { getTopPicks } from "@/lib/topPicks";
 
 /**
  * Server-driven mobile screens. Every value is computed and formatted here from the same
@@ -102,6 +103,7 @@ export interface MobileScreen {
 export const MOBILE_SCREEN_CATALOG = [
   { key: "market", title: "Market Overview", tabLabel: "Market", kind: "cards" },
   { key: "stock-screener", title: "Stock Screener", tabLabel: "Screener", kind: "cards" },
+  { key: "top-picks", title: "Today's Top Picks", tabLabel: "Top Picks", kind: "cards" },
   { key: "swing", title: "Swing Candidates", tabLabel: "Swing", kind: "cards" },
   { key: "strong-swing", title: "Strong Swing", tabLabel: "Strong", kind: "cards" },
   { key: "momentum-v2", title: "Momentum Ignition V2", tabLabel: "Momentum", kind: "cards" },
@@ -1389,10 +1391,74 @@ async function strategyTestsScreen(market: MobileMarket, _params: URLSearchParam
   };
 }
 
+async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, userId: string): Promise<MobileScreen> {
+  const data = await getTopPicks(market, userId);
+  const fmt = (n: number | null) => n === null ? "—" : (market === "IN" ? `₹${n.toFixed(2)}` : `$${n.toFixed(2)}`);
+  const cards: MobileCard[] = data.picks.map((pick, idx) => ({
+    id: `top-picks:${pick.category}:${pick.assetId}`,
+    title: `#${idx + 1} ${pick.ticker}`,
+    subtitle: `${pick.name}${pick.sector ? ` · ${pick.sector}` : ""}`,
+    badge: {
+      label: pick.categoryLabel,
+      tone: pick.badgeTone === "emerald" ? "positive" : pick.badgeTone === "gold" ? "warning" : "neutral",
+    },
+    score: `${pick.score}/100`,
+    metrics: [
+      { label: "Price", value: fmt(pick.price) },
+      { label: "Entry", value: fmt(pick.entryPrice) },
+      {
+        label: "Stop",
+        value: pick.stopLoss !== null
+          ? `${fmt(pick.stopLoss)}${pick.stopRiskPct !== null ? ` (-${pick.stopRiskPct.toFixed(1)}%)` : ""}`
+          : "Regime Shield",
+        tone: "negative",
+      },
+      {
+        label: "Target / Exit",
+        value: pick.targetPrice !== null ? fmt(pick.targetPrice) : "Bi-Weekly",
+        tone: "positive",
+      },
+    ],
+    footer: `Horizon: ${pick.holdingHorizon} · ${pick.exitRule}`,
+    chartTicker: pick.ticker,
+    guidance: pick.headline,
+    sections: [
+      {
+        title: "Why this stock was picked",
+        rows: pick.whyPicked.map((reason, rIdx) => ({
+          label: `Point ${rIdx + 1}`,
+          detail: reason,
+          passed: true,
+        })),
+      },
+      {
+        title: "Exit & risk plan",
+        rows: [
+          { label: "Exit rule", detail: pick.exitRule },
+          { label: "Risk watch", detail: pick.riskWatch },
+        ],
+      },
+    ],
+  }));
+
+  return {
+    key: "top-picks",
+    title: "Today's Top Picks",
+    subtitle: data.marketStatus.headline,
+    generatedAt: data.generatedAt,
+    summary: `${data.marketStatus.label} · ${cards.length} curated picks`,
+    notice: data.marketStatus.guidance,
+    options: [],
+    searchable: false,
+    cards,
+  };
+}
+
 const LOADERS: Record<string, (market: MobileMarket, params: URLSearchParams, userId: string) => Promise<MobileScreen>> = {
   home: (market, _params, userId) => homeScreen(market, userId),
   market: (market) => marketOverview(market),
   "stock-screener": stockScreener,
+  "top-picks": topPicksScreen,
   swing: swingCandidates,
   "strong-swing": strongSwing,
   "momentum-v2": async (market, params, userId) => {

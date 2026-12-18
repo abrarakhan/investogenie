@@ -21,7 +21,7 @@ export interface DeepLinkTarget {
   market?: "IN" | "US";
 }
 
-const DISCOVER_KEYS = new Set(["stock-screener", "long-term"]);
+const DISCOVER_KEYS = new Set(["stock-screener", "top-picks", "long-term"]);
 const STRATEGY_KEYS = new Set([
   "strong-swing",
   "trend-continuation",
