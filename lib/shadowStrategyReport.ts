@@ -5,6 +5,7 @@ import type { MarketId } from "@/lib/types";
 export interface ShadowArmMetrics {
   cohort_trades: number;
   portfolio_trades: number;
+  completed_trades?: number;
   portfolio_return_pct: number;
   max_drawdown_pct: number;
   avg_exposure_pct: number;

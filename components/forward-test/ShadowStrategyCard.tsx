@@ -29,7 +29,11 @@ export default function ShadowStrategyCard({ report }: { report: ShadowStrategyS
           <p className="mt-1 text-xs text-white/55">
             Live scanner gates and Trade Ledger frozen exits are untouched. Updated {checkedLabel} ·{" "}
             {report.reconciliation.entered_trades} entered labels ({report.reconciliation.strict_entries} strict) ·{" "}
-            {report.oos_split.oos_dates} untouched OOS dates (15-session purge).
+            baseline parity drift{" "}
+            {report.reconciliation.mean_abs_parity_drift_pct !== null
+              ? `${report.reconciliation.mean_abs_parity_drift_pct.toFixed(3)}%`
+              : "n/a"}{" "}
+            · {report.oos_split.oos_dates} untouched OOS dates (post-exit purge).
           </p>
         </div>
         <span
@@ -49,11 +53,11 @@ export default function ShadowStrategyCard({ report }: { report: ShadowStrategyS
         <table className="w-full min-w-[640px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-white/10 text-white/50">
-              <th className="py-2 pr-3 font-medium">Strategy Arm (5-slot equal capital)</th>
-              <th className="py-2 px-2 text-right font-medium">Trades</th>
+              <th className="py-2 pr-3 font-medium">Strategy Arm (5-slot equal capital, daily MTM)</th>
+              <th className="py-2 px-2 text-right font-medium">Completed</th>
               <th className="py-2 px-2 text-right font-medium">Net Ret (30bps)</th>
               <th className="py-2 px-2 text-right font-medium">50bps Stress</th>
-              <th className="py-2 px-2 text-right font-medium">Max DD</th>
+              <th className="py-2 px-2 text-right font-medium">MTM Max DD</th>
               <th className="py-2 px-2 text-right font-medium">Win %</th>
               <th className="py-2 px-2 text-right font-medium">PF</th>
               <th className="py-2 pl-2 text-right font-medium">Exposure</th>
@@ -75,7 +79,12 @@ export default function ShadowStrategyCard({ report }: { report: ShadowStrategyS
                     </div>
                     <div className="text-[11px] text-white/45">{meta.subtitle}</div>
                   </td>
-                  <td className="py-2.5 px-2 text-right text-white/80">{arm.portfolio_trades}</td>
+                  <td className="py-2.5 px-2 text-right text-white/80">
+                    {arm.completed_trades ?? arm.portfolio_trades}
+                    {arm.right_censored_trades > 0 && (
+                      <span className="ml-1 text-[10px] text-white/40">(+{arm.right_censored_trades} open)</span>
+                    )}
+                  </td>
                   <td className={`py-2.5 px-2 text-right font-semibold ${arm.portfolio_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
                     {arm.portfolio_return_pct >= 0 ? "+" : ""}{arm.portfolio_return_pct.toFixed(2)}%
                   </td>

@@ -151,33 +151,9 @@ if (verdict === "READY_FOR_SHADOW" && !recentlyNotified) {
 
 if (shadowReport?.promotion) {
   const promo = shadowReport.promotion;
+  // Shadow promotion push is intentionally disabled until a dedicated cooldown
+  // record exists and all 7 OOS + parity gates are verified in production.
   console.log(
-    `[shadow-strategy] market=${market} verdict=${promo.verdict} best=${promo.best_candidate_arm ?? "n/a"} gates=${promo.gates_passed ?? 0}/${promo.gates_total ?? 0}`,
+    `[shadow-strategy] market=${market} verdict=${promo.verdict} selected=${promo.best_candidate_arm ?? "n/a"} gates=${promo.gates_passed ?? 0}/${promo.gates_total ?? 0} parity_drift=${shadowReport.reconciliation?.mean_abs_parity_drift_pct ?? "n/a"}%`,
   );
-  if (promo.verdict === "READY_TO_PROMOTE" && !recentlyNotified) {
-    try {
-      const tokens = await workerQuery(
-        `select distinct t.expo_push_token
-           from public.mobile_push_tokens t
-           join public.users u on u.id = t.user_id
-          where t.enabled = true and u.role = 'ADMIN'`,
-      );
-      for (const row of tokens) {
-        await fetch("https://exp.host/--/api/v2/push/send", {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({
-            to: row.expo_push_token,
-            title: `InvestoGenie Shadow Strategy Ready (${market})`,
-            body: `${promo.best_candidate_arm} passed all ${promo.gates_total} out-of-sample promotion gates. Review Strategy Tests to switch.`,
-            sound: "default",
-            data: { screen: "strategy-tests", market },
-          }),
-          signal: AbortSignal.timeout(15_000),
-        });
-      }
-    } catch (error) {
-      console.warn(`[shadow-strategy] Expo push failed: ${error?.message ?? error}`);
-    }
-  }
 }
