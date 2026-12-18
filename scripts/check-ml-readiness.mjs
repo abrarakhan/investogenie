@@ -40,6 +40,28 @@ if (result.status !== 0) {
 const report = JSON.parse(result.stdout.trim());
 const verdict = String(report.verdict ?? "UNKNOWN");
 
+// Run reproducible 2x2 shadow strategy replay alongside train.py (read-only, non-blocking)
+let shadowReport = null;
+try {
+  const shadowResult = spawnSync(
+    python,
+    [
+      resolve(root, "pipelines/ml/shadow_replay.py"),
+      "--database-url", process.env.DATABASE_URL,
+      "--market", market,
+    ],
+    { cwd: root, env: process.env, encoding: "utf8", timeout: 120_000 },
+  );
+  if (shadowResult.status === 0 && shadowResult.stdout.trim()) {
+    shadowReport = JSON.parse(shadowResult.stdout.trim());
+    report.shadow_strategy = shadowReport;
+  } else {
+    console.warn(`[shadow-strategy] shadow_replay.py failed: ${shadowResult.stderr || shadowResult.stdout}`);
+  }
+} catch (error) {
+  console.warn(`[shadow-strategy] shadow_replay.py error: ${error?.message ?? error}`);
+}
+
 let priorNotifiedAt = null;
 try {
   const existing = await workerQuery(
@@ -125,4 +147,37 @@ if (verdict === "READY_FOR_SHADOW" && !recentlyNotified) {
   console.log(
     `[ml-readiness] market=${market} verdict=${verdict} dates=${report.distinct_dates ?? 0} samples=${report.samples ?? 0} with_news=${report.samples_with_news ?? 0} auc=${report.oos_ml_auc ?? "n/a"}`,
   );
+}
+
+if (shadowReport?.promotion) {
+  const promo = shadowReport.promotion;
+  console.log(
+    `[shadow-strategy] market=${market} verdict=${promo.verdict} best=${promo.best_candidate_arm ?? "n/a"} gates=${promo.gates_passed ?? 0}/${promo.gates_total ?? 0}`,
+  );
+  if (promo.verdict === "READY_TO_PROMOTE" && !recentlyNotified) {
+    try {
+      const tokens = await workerQuery(
+        `select distinct t.expo_push_token
+           from public.mobile_push_tokens t
+           join public.users u on u.id = t.user_id
+          where t.enabled = true and u.role = 'ADMIN'`,
+      );
+      for (const row of tokens) {
+        await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            to: row.expo_push_token,
+            title: `InvestoGenie Shadow Strategy Ready (${market})`,
+            body: `${promo.best_candidate_arm} passed all ${promo.gates_total} out-of-sample promotion gates. Review Strategy Tests to switch.`,
+            sound: "default",
+            data: { screen: "strategy-tests", market },
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      }
+    } catch (error) {
+      console.warn(`[shadow-strategy] Expo push failed: ${error?.message ?? error}`);
+    }
+  }
 }
