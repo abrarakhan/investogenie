@@ -528,15 +528,16 @@ export async function getTacticalRadar(
              and a.is_active = true
              and ${radarEquityFilter}
              and td.close >= $2
-             and td.distance_sma_20_pct between 0.2 and 8.5
+             and td.distance_sma_20_pct between -2.0 and 4.5
              and td.distance_sma_50_pct > 1.0
              and td.distance_sma_200_pct > 2.0
-             and td.rsi_14 between 50 and 68
-             and td.return_20d >= 6
-             and coalesce(td.atr_pct_14, 3) <= 6.5
-             and coalesce(td.volume_ratio_20, 0) >= 0.75
+             and coalesce(td.return_5d, 0) <= 5.0
+             and td.rsi_14 between 42 and 65
+             and td.return_20d >= 4
+             and coalesce(td.atr_pct_14, 3) <= 6.0
+             and coalesce(td.volume_ratio_20, 0) >= 0.70
              and coalesce(o.close * o.volume, 0) >= $3
-           order by coalesce(td.volume_ratio_20, 0) desc, td.return_20d desc
+           order by abs(td.distance_sma_20_pct) asc, td.return_20d desc
            limit 100`,
           [country, priceFloor, tradedValueFloor, latestTdDate],
         ).catch(logQueryErr("pullback"))
@@ -558,14 +559,15 @@ export async function getTacticalRadar(
              and a.is_active = true
              and ${radarEquityFilter}
              and td.close >= $2
-             and td.rsi_14 between 22 and 42
-             and td.distance_sma_200_pct between -10 and 20
-             and (td.return_5d <= -3 or td.distance_sma_20_pct <= -3)
-             and (coalesce(td.volume_ratio_20, 0) >= 0.65 or coalesce(q.change_pct, 0) >= 0.5 or coalesce(td.ibs_close, 0) >= 0.5)
+             and td.distance_sma_200_pct > 0
+             and (
+               (td.ibs_close is not null and td.ibs_close <= 0.25 and coalesce(td.return_5d, 0) <= -2.5)
+               or (td.rsi_14 between 20 and 42 and (td.return_5d <= -3 or td.distance_sma_20_pct <= -3))
+             )
              and coalesce(td.atr_pct_14, 3) <= 7.5
              and coalesce(o.close * o.volume, 0) >= $3
-           order by (case when coalesce(q.change_pct, 0) > 0 then 1 else 0 end) desc,
-                    coalesce(td.volume_ratio_20, 0) desc,
+           order by (case when td.ibs_close is not null and td.ibs_close <= 0.25 then 1 else 0 end) desc,
+                    coalesce(td.ibs_close, 1.0) asc,
                     td.rsi_14 asc
            limit 100`,
           [country, priceFloor, tradedValueFloor, latestTdDate],
@@ -734,6 +736,7 @@ export async function getTacticalRadar(
       return20d: toNum(r.return_20d),
       distanceSma20Pct: toNum(r.distance_sma_20_pct),
       distanceSma200Pct: toNum(r.distance_sma_200_pct),
+      ibsClose: toNum(r.ibs_close),
     })),
   };
 

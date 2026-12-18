@@ -83,19 +83,19 @@ export const TACTICAL_BUCKET_META: Record<
       "Strong Swing setups 1-2 timing gates away, Momentum Ignition early-watch/pre-ignition names, Trend Continuation watches, and Swing breakouts ranked by multi-engine confluence.",
   },
   MID_TREND_PULLBACK: {
-    label: "Mid-Trend Pullbacks",
-    shortLabel: "Pullbacks",
+    label: "Coiled Stage-2 Pullbacks",
+    shortLabel: "Coiled Pullbacks",
     riskLabel: "Moderate Risk",
     riskTier: "MODERATE",
     description:
-      "Stocks trading above SMA20, SMA50, and SMA200 with constructive 20-day momentum pausing without over-extension.",
+      "Uptrend leaders (>SMA50 & SMA200) coiled tightly near SMA20 (-2% to +4.5%) with 5-day move <= 5% — catching bases before the retail spike.",
   },
   OVERSOLD_SNAPBACK: {
-    label: "Oversold Snapbacks",
+    label: "Uptrend Oversold Snapbacks",
     shortLabel: "Snapbacks",
-    riskLabel: "Higher Risk · Mean Reversion",
+    riskLabel: "High Win-Rate · Mean Reversion",
     riskTier: "HIGHER_MEAN_REVERSION",
     description:
-      "Beaten-down stocks (RSI <= 42) holding near structural 200-day support with early stabilization. Separate from trend breakouts and sized with tighter invalidation levels.",
+      "Liquid stocks strictly above SMA200 experiencing a sharp 2–5 day dip (IBS <= 25% or RSI <= 42). Exits on bounce above prior session high (max 7d, -7% hard stop).",
   },
 };

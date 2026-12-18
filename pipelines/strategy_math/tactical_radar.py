@@ -473,6 +473,7 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
             continue
         atr_pct = _to_num(row.get("atrPct"))
         rsi14 = _to_num(row.get("rsi14"))
+        ret5 = _to_num(row.get("return5d")) or 0.0
         ret20 = _to_num(row.get("return20d")) or 0.0
         v_ratio = _to_num(row.get("volumeRatio")) or 1.0
         dist20 = _to_num(row.get("distanceSma20Pct")) or 0.0
@@ -481,14 +482,15 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
         levels = compute_atr_levels(price, atr_pct, "TREND")
         # Score turnover relative to the market's eligibility floor.
         liq_bonus = min(8.0, 4.0 * math.log10(max(1.0, traded_val / traded_value_floor)))
+        coil_bonus = (6 if -1.5 <= dist20 <= 3.0 else 2) + (4 if ret5 <= 2.5 else 0)
         score = min(
             96,
             round(
-                58
+                56
                 + min(16.0, ret20 * 0.75)
-                + min(12.0, max(0.0, (v_ratio - 0.75) * 10.0))
+                + min(10.0, max(0.0, (v_ratio - 0.70) * 10.0))
                 + liq_bonus
-                + (4 if dist20 <= 4.0 else 0)
+                + coil_bonus
             ),
         )
         rsi_str = f"{rsi14:.0f}" if rsi14 is not None else "--"
@@ -511,9 +513,9 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
             "return20d": _round2(ret20),
             "distanceSma20Pct": _round2(dist20),
             "distanceSma200Pct": _round2(dist200) if dist200 is not None else None,
-            "engines": ["Stage-2 Pullback"],
+            "engines": ["Stage-2 Coil / Pullback"],
             "confluenceCount": 1,
-            "reason": f"Above SMA20/50/200 · 20D +{ret20:.1f}% · RSI {rsi_str} · {dist20:.1f}% above SMA20",
+            "reason": f"Coiled near SMA20 ({dist20:+.1f}%) · 5D {ret5:+.1f}% · 20D +{ret20:.1f}% · RSI {rsi_str}",
             "newsNote": news_notes.get(row["assetId"]),
             "asOfDate": row.get("asOfDate"),
         })
@@ -542,26 +544,36 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
         atr_pct = _to_num(row.get("atrPct"))
         rsi14 = _to_num(row.get("rsi14"))
         rsi_val = rsi14 if rsi14 is not None else 38.0
+        ibs = _to_num(row.get("ibsClose"))
+        ret5 = _to_num(row.get("return5d"))
         v_ratio = _to_num(row.get("volumeRatio")) or 1.0
         chg = _to_num(row.get("liveChangePct"))
         dist200 = _to_num(row.get("distanceSma200Pct"))
         sma20 = _to_num(row.get("sma20"))
         levels = compute_atr_levels(price, atr_pct, "SNAPBACK", sma20)
+        # Ensure uptrend snapbacks use a clean -7% max invalidation floor (matching 2026 benchmark)
+        hard_stop_floor = _round2(price * 0.93)
+        if levels["invalidationStop"] < hard_stop_floor:
+            levels["invalidationStop"] = hard_stop_floor
+            levels["riskPct"] = _round2(((price - hard_stop_floor) / price) * 100.0)
+        ibs_bonus = 14 if (ibs is not None and ibs <= 0.25) else (6 if ibs is not None and ibs <= 0.35 else 0)
         score = min(
-            92,
+            95,
             round(
                 58
-                + max(0.0, (42.0 - rsi_val) * 1.1)
-                + min(12.0, max(0.0, (v_ratio - 0.7) * 8.0))
-                + (8 if chg is not None and chg > 0 else 0)
-                + (5 if dist200 is not None and dist200 >= 0 else 0)
+                + ibs_bonus
+                + max(0.0, (42.0 - rsi_val) * 0.8)
+                + min(8.0, max(0.0, (v_ratio - 0.7) * 6.0))
+                + (6 if dist200 is not None and dist200 > 0 else 0)
             ),
         )
         base_txt = (
-            f"{'+' if dist200 >= 0 else ''}{dist200:.1f}% vs 200DMA"
-            if dist200 is not None
-            else "near base"
+            f"+{dist200:.1f}% > 200DMA"
+            if dist200 is not None and dist200 >= 0
+            else "near 200DMA"
         )
+        ibs_txt = f"IBS {ibs * 100:.0f}% · " if ibs is not None else ""
+        ret5_txt = f"5D {ret5:+.1f}% · " if ret5 is not None else ""
         oversold_snapback.append({
             "assetId": row["assetId"],
             "ticker": str(row["ticker"]),
@@ -577,13 +589,13 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
             "rsi14": _round2(rsi_val),
             "atrPct": _round2(atr_pct) if atr_pct is not None else None,
             "volumeRatio": _round2(v_ratio),
-            "return5d": _round2(_to_num(row.get("return5d"))) if _to_num(row.get("return5d")) is not None else None,
+            "return5d": _round2(ret5) if ret5 is not None else None,
             "return20d": _round2(_to_num(row.get("return20d"))) if _to_num(row.get("return20d")) is not None else None,
             "distanceSma20Pct": _round2(_to_num(row.get("distanceSma20Pct"))) if _to_num(row.get("distanceSma20Pct")) is not None else None,
             "distanceSma200Pct": _round2(dist200) if dist200 is not None else None,
-            "engines": ["Oversold Snapback"],
+            "engines": ["Uptrend Oversold Snapback"],
             "confluenceCount": 1,
-            "reason": f"Mean reversion · RSI {rsi_val:.0f} · {base_txt} · vol {v_ratio:.1f}x",
+            "reason": f"Uptrend dip · {ibs_txt}{ret5_txt}{base_txt} · exit on close > prior high (max 7d)",
             "newsNote": news_notes.get(row["assetId"]),
             "asOfDate": row.get("asOfDate"),
         })

@@ -93,9 +93,10 @@ class StrongSwingParityTests(unittest.TestCase):
         self.assertTrue(gates["close_quality"])
         self.assertTrue(gates["price"])
         self.assertTrue(gates["trend"])
-        self.assertTrue(gates["sma20_extension"])
+        # 112 against ~101 base is >6% above SMA20 and >10% 5-day return -> blocked by anti-chasing gates.
+        self.assertFalse(gates["sma20_extension"])
         self.assertTrue(gates["atr_risk"])
-        self.assertTrue(gates["extension_5d"])
+        self.assertFalse(gates["extension_5d"])
         # The fixture carries no volume, so participation and liquidity cannot pass.
         self.assertFalse(gates["volume"])
         self.assertFalse(gates["liquidity"])

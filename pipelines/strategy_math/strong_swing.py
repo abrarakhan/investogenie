@@ -228,9 +228,9 @@ def assess(raw: dict[str, Any]) -> dict[str, Any]:
         _gate("session_reversal", "Intraday reversal", (not session_live) or give_back_atr <= SESSION_GIVE_BACK_ATR,
               "No live session beyond the latest completed bar." if not session_live
               else f"{give_back_atr:.2f} ATR handed back from today's high {session_high:.2f}; maximum {SESSION_GIVE_BACK_ATR:.2f}.", "execution"),
-        _gate("extension_5d", "Five-session extension", (ret5 if ret5 is not None else math.inf) <= 30, "Five-session return unavailable." if ret5 is None else f"{ret5:.1f}%; maximum 30%.", "execution"),
-        _gate("extension_10d", "Ten-session extension", (ret10 if ret10 is not None else math.inf) <= 50, "Ten-session return unavailable." if ret10 is None else f"{ret10:.1f}%; maximum 50%.", "execution"),
-        _gate("sma20_extension", "20-day extension", (above_sma20 if above_sma20 is not None else math.inf) <= 15, "20-day average unavailable." if above_sma20 is None else f"{above_sma20:.1f}% above SMA20; maximum 15%.", "execution"),
+        _gate("extension_5d", "Five-session extension", (ret5 if ret5 is not None else math.inf) <= 10, "Five-session return unavailable." if ret5 is None else f"{ret5:.1f}%; maximum 10% (anti-chasing).", "execution"),
+        _gate("extension_10d", "Ten-session extension", (ret10 if ret10 is not None else math.inf) <= 18, "Ten-session return unavailable." if ret10 is None else f"{ret10:.1f}%; maximum 18% (anti-chasing).", "execution"),
+        _gate("sma20_extension", "20-day extension", (above_sma20 if above_sma20 is not None else math.inf) <= 6, "20-day average unavailable." if above_sma20 is None else f"{above_sma20:.1f}% above SMA20; maximum 6% (near base).", "execution"),
         _gate("atr_risk", "Volatility ceiling", atr_pct <= 5, f"ATR is {atr_pct:.1f}% of price; maximum 5%.", "execution"),
         _gate("stop_width", "Stop-risk ceiling", stop_risk <= 7, f"Technical stop requires {stop_risk:.1f}% risk; maximum 7%.", "execution"),
         _gate("circuit_behaviour", "Circuit behaviour", circuit_count < 2, f"{circuit_count} circuit-like closes in 20 sessions; maximum 1.", "execution"),
@@ -243,8 +243,31 @@ def assess(raw: dict[str, Any]) -> dict[str, Any]:
         _gate("live_spread", "Live bid-ask spread", live_not_required or (spread_pct is not None and spread_pct <= .75), "Live depth is required only during the open India session." if live_not_required else f"{spread_pct:.2f}% spread; maximum 0.75%." if spread_pct is not None else "Not verified: Breeze bid/ask depth is absent.", "execution"),
         _gate("live_circuit", "Circuit exit room", live_not_required or not lower or current_price > float(lower) * 1.03, "Live circuit verification is required only during the open India session." if live_not_required else f"{((current_price/float(lower))-1)*100:.1f}% above lower circuit; requires 3%." if lower else "Live circuit band is unavailable; the 20-session circuit-behaviour gate remains authoritative.", "execution"),
     ]
+    atr5 = average_true_range(bars, 5)
+    dist_to_20d_high = ((level - latest.close) / level * 100.0) if level > 0 else math.inf
+    early_coil = (
+        bool(trend)
+        and (above_sma20 is not None and 0.0 <= above_sma20 <= 4.5)
+        and (ret5 is not None and ret5 <= 5.0)
+        and (0.0 <= dist_to_20d_high <= 2.5)
+        and (atr > 0 and atr5 > 0 and atr5 <= 0.78 * atr)
+    )
+    if early_coil and not is_breakout:
+        entry_stage = "PRE_BREAKOUT_COIL"
+    elif is_breakout and (ret5 is not None and ret5 <= 6.0) and (above_sma20 is not None and above_sma20 <= 5.0):
+        entry_stage = "FRESH_IGNITION"
+    elif (ret5 is not None and ret5 > 6.0) or (above_sma20 is not None and above_sma20 > 5.0):
+        entry_stage = "EXTENDED_RUN"
+    else:
+        entry_stage = "WATCH"
+
     structure = next(gate for gate in gates if gate["key"] == "structure")
-    structure["detail"] = "Latest completed bar closed above its 20-session high or upper band." if breakout_bar == "latest" else "Previous completed bar broke out; the latest bar is the hold." if breakout_bar == "previous" else f"Neither of the last two completed bars broke out (base scan: {verdict})."
+    structure["detail"] = (
+        "Latest completed bar closed above its 20-session high or upper band." if breakout_bar == "latest"
+        else "Previous completed bar broke out; the latest bar is the hold." if breakout_bar == "previous"
+        else f"Pre-breakout tight coil ({dist_to_20d_high:.1f}% below 20d high {level:.2f}, contracted ATR) — watch before the run." if early_coil
+        else f"Neither of the last two completed bars broke out (base scan: {verdict})."
+    )
     score = js_round(sum(bool(gate["passed"]) for gate in gates) / len(gates) * 100)
     breakout_failed = is_breakout and atr > 0 and latest.close < level - atr
     hard = {"extension_5d", "extension_10d", "sma20_extension", "atr_risk", "stop_width", "circuit_behaviour", "freshness", "price", "liquidity", "live_quote", "live_spread", "live_circuit", "market_shock", "results_blackout", "session_reversal"}
@@ -305,6 +328,7 @@ def assess(raw: dict[str, Any]) -> dict[str, Any]:
         "trailingStop": trailing_stop, "effectiveTrailingStop": effective_trail,
         "strongEntry": entry, "strongStop": strong_stop, "strongTarget": strong_target,
         "strongTrail": strong_stop, "strongExpectedDays": expected_days,
+        "earlyCoil": early_coil, "entryStage": entry_stage,
         "modelVersion": MODEL_VERSION,
     }
 

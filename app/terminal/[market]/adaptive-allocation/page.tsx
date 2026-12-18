@@ -2,6 +2,8 @@ import { notFound, redirect } from "next/navigation";
 import AppShell from "@/components/app/AppShell";
 import { getSessionUser } from "@/lib/auth";
 import { getAdaptiveBacktest, getAutomaticAdaptiveSelection, getSavedAdaptiveStrategies } from "@/lib/adaptiveAllocation";
+import { getMomentumRotationSleeve } from "@/lib/momentumRotation";
+import MomentumRotationCard from "@/components/adaptive/MomentumRotationCard";
 import { normalizeMarket } from "@/lib/markets";
 import { deleteAdaptiveStrategy, saveAdaptiveStrategy } from "./actions";
 
@@ -45,9 +47,10 @@ export default async function AdaptiveAllocationPage({
       .then((value) => ({ value, error: null }))
       .catch((error: unknown) => ({ value: null, error: error instanceof Error ? error.message : "Backtest failed." }))
     : Promise.resolve({ value: null, error: selectionOutcome.error ?? "Automatic stock selection failed." });
-  const [saved, outcome] = await Promise.all([
+  const [saved, outcome, rotationSleeve] = await Promise.all([
     getSavedAdaptiveStrategies(user.id, market),
     backtestPromise,
+    getMomentumRotationSleeve(market),
   ]);
   const result = outcome.value?.result;
   const comparisons = result ? [
@@ -58,8 +61,9 @@ export default async function AdaptiveAllocationPage({
     [`Hindsight-best CRP (${(result.hindsightBestCrp.weightA * 100).toFixed(0)}/${((1-result.hindsightBestCrp.weightA)*100).toFixed(0)})`, result.hindsightBestCrp],
   ] as const : [];
 
-  return <AppShell email={user.email} market={market} active="adaptive-allocation" title="Adaptive Allocation Lab" subtitle="Cost-aware Universal Portfolio research and paper tracking. It does not alter stock signals, rankings, ledger plans, or broker orders.">
+  return <AppShell email={user.email} market={market} active="adaptive-allocation" title="Adaptive Allocation Lab" subtitle="Cost-aware Universal Portfolio research and Bi-Weekly Risk-Adjusted Momentum Rotation core sleeve.">
     <div className="space-y-8">
+      <MomentumRotationCard sleeve={rotationSleeve} />
       <section className="rounded-lg border border-white/10 bg-white/[0.025] p-5">
         <div className="mb-4"><div className="text-sm font-bold">{automatic ? "App-selected stocks" : "Saved pair review"}</div><p className="mt-1 text-xs leading-relaxed text-white/45">{automatic ? "The app screens liquid, current-history stocks and chooses a diversified pair. It does not optimize against the displayed backtest result." : `Reviewing the frozen ${tickerA} / ${tickerB} pair. Running the selector again may choose a different pair as market data changes.`}</p></div>
         <form className="grid gap-4 md:grid-cols-3 lg:grid-cols-5">
