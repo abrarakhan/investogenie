@@ -12,6 +12,20 @@ export type TopPickCategory =
   | "EARLY_STRONG_SWING"
   | "CORE_LEADER";
 
+export function topPickQuoteTime(pick: TopPickItem, market: MarketId): string | null {
+  const quoteAt = pick.cappedEntry?.quoteAt;
+  if (pick.cappedEntry?.ask == null || !quoteAt) return null;
+  const timestamp = new Date(quoteAt);
+  if (!Number.isFinite(timestamp.getTime())) return null;
+  return new Intl.DateTimeFormat(market === "IN" ? "en-IN" : "en-US", {
+    timeZone: market === "IN" ? "Asia/Kolkata" : "America/New_York",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  }).format(timestamp);
+}
+
 export interface TopPickItem {
   assetId: string;
   ticker: string;
@@ -290,12 +304,12 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
     pick.targetPrice = level?.resistance ?? null;
     pick.stopRiskPct = null;
     pick.exitRule = "Review at resistance or structural invalidation";
-    pick.riskWatch = "Recheck the live ask against the maximum entry before acting.";
+    pick.riskWatch = "Refresh Top Picks to check the latest verified ask against the maximum entry.";
     pick.whyPicked = pick.metrics.return5d === null ? [] : [
       `Price change over five completed sessions: ${pick.metrics.return5d.toFixed(1)}%.`,
     ];
     pick.headline = level?.state === "Entry zone"
-      ? "Price is within the capped entry zone at the verified quote."
+      ? "The verified ask was within the entry zone at the displayed time."
       : "Watch for a confirmed entry within the price cap.";
   }
   const picks: TopPickItem[] = [];

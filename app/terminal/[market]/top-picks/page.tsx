@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import AppShell from "@/components/app/AppShell";
 import { getSessionUser } from "@/lib/auth";
 import { normalizeMarket } from "@/lib/markets";
-import { getTopPicks, type TopPickItem } from "@/lib/topPicks";
+import { getTopPicks, topPickQuoteTime, type TopPickItem } from "@/lib/topPicks";
 
 export const dynamic = "force-dynamic";
 
@@ -114,100 +114,108 @@ export default async function TopPicksPage({
           </section>
         ) : (
           <div className="grid gap-5 lg:grid-cols-2">
-            {data.picks.map((pick, idx) => (
-              <article
-                key={`${pick.category}:${pick.assetId}`}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6"
-              >
-                <div>
-                  {/* Card Header */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-white/40">#{idx + 1}</span>
-                        <h3 className="text-xl font-black tracking-tight text-white">{pick.ticker}</h3>
-                        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BADGE_CLASSES[pick.badgeTone]}`}>
-                          {pick.categoryLabel}
-                        </span>
+            {data.picks.map((pick, idx) => {
+              const quoteTime = topPickQuoteTime(pick, market);
+              return (
+                <article
+                  key={`${pick.category}:${pick.assetId}`}
+                  className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6"
+                >
+                  <div>
+                    {/* Card Header */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-white/40">#{idx + 1}</span>
+                          <h3 className="text-xl font-black tracking-tight text-white">{pick.ticker}</h3>
+                          <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BADGE_CLASSES[pick.badgeTone]}`}>
+                            {pick.categoryLabel}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-white/55">
+                          {pick.name}{pick.sector ? ` · ${pick.sector}` : ""} · {pick.exchange}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-white/55">
-                        {pick.name}{pick.sector ? ` · ${pick.sector}` : ""} · {pick.exchange}
-                      </p>
+                      <div className="text-right">
+                        <div className="text-lg font-extrabold text-white">
+                          {formatPrice(pick.cappedEntry?.ask ?? null, market)}
+                        </div>
+                        <div className="text-xs text-white/60">
+                          {quoteTime ? `Verified ask · ${quoteTime}` : "Verified ask unavailable"}
+                        </div>
+                        {quoteTime === null && <div className="mt-1 text-xs text-white/55">
+                          Reference price {formatPrice(pick.price, market)}
+                        </div>}
+                        <div className="mt-0.5 text-xs font-semibold text-white/55">
+                          Score <span className="text-amber-300">{pick.score}</span>/100
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-lg font-extrabold text-white">
-                        {formatPrice(pick.cappedEntry?.ask ?? pick.price, market)}
-                        {pick.cappedEntry?.ask != null && <span className="ml-1 text-xs text-white/55">ask</span>}
+
+                    {/* Plain-English One-Liner */}
+                    <p className="mt-3 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm font-medium text-white/90">
+                      {pick.cappedEntry?.state ?? "Watch only"} · {pick.headline}
+                    </p>
+
+                    {/* 4-Box Plan Strip */}
+                    <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Trigger</div>
+                        <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.entryPrice, market)}</div>
                       </div>
-                      <div className="mt-0.5 text-xs font-semibold text-white/55">
-                        Score <span className="text-amber-300">{pick.score}</span>/100
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Maximum Entry</div>
+                        <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.cappedEntry?.maximumEntry ?? null, market)}</div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Stop Loss</div>
+                        <div className="mt-1 text-sm font-bold text-rose-300">
+                          {pick.stopLoss !== null ? formatPrice(pick.stopLoss, market) : "—"}
+                        </div>
+                        {pick.stopRiskPct !== null && (
+                          <div className="text-[10px] text-rose-200/70">-{pick.stopRiskPct.toFixed(1)}% risk</div>
+                        )}
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Resistance</div>
+                        <div className="mt-1 text-sm font-bold text-emerald-300">
+                          {pick.targetPrice !== null ? formatPrice(pick.targetPrice, market) : "Bi-Weekly"}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Horizon</div>
+                        <div className="mt-1 text-sm font-bold text-white/90">{pick.holdingHorizon}</div>
                       </div>
                     </div>
+
+                    {/* Why This Stock Was Picked */}
+                    {pick.whyPicked.length > 0 && <div className="mt-4">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-white/55">
+                        Why this stock was picked
+                      </h4>
+                      <ul className="mt-2 space-y-2">
+                        {pick.whyPicked.map((reason, rIdx) => (
+                          <li key={rIdx} className="flex items-start gap-2 text-xs leading-relaxed text-white/80">
+                            <span className="mt-0.5 text-emerald-300">✓</span>
+                            <span>{reason}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>}
                   </div>
 
-                  {/* Plain-English One-Liner */}
-                  <p className="mt-3 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm font-medium text-white/90">
-                    {pick.cappedEntry?.state ?? "Watch only"} · {pick.headline}
-                  </p>
-
-                  {/* 4-Box Plan Strip */}
-                  <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Trigger</div>
-                      <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.entryPrice, market)}</div>
+                  {/* Exit & Risk Footer */}
+                  <div className="mt-4 space-y-1.5 border-t border-white/10 pt-3 text-xs">
+                    <div className="text-white/75">
+                      <span className="font-semibold text-white/50">Exit plan:</span> {pick.exitRule}
                     </div>
-                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Maximum Entry</div>
-                      <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.cappedEntry?.maximumEntry ?? null, market)}</div>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Stop Loss</div>
-                      <div className="mt-1 text-sm font-bold text-rose-300">
-                        {pick.stopLoss !== null ? formatPrice(pick.stopLoss, market) : "—"}
-                      </div>
-                      {pick.stopRiskPct !== null && (
-                        <div className="text-[10px] text-rose-200/70">-{pick.stopRiskPct.toFixed(1)}% risk</div>
-                      )}
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Resistance</div>
-                      <div className="mt-1 text-sm font-bold text-emerald-300">
-                        {pick.targetPrice !== null ? formatPrice(pick.targetPrice, market) : "Bi-Weekly"}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Horizon</div>
-                      <div className="mt-1 text-sm font-bold text-white/90">{pick.holdingHorizon}</div>
+                    <div className="text-rose-200/80">
+                      <span className="font-semibold text-rose-300/90">Risk watch:</span> {pick.riskWatch}
                     </div>
                   </div>
-
-                  {/* Why This Stock Was Picked */}
-                  {pick.whyPicked.length > 0 && <div className="mt-4">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-white/55">
-                      Why this stock was picked
-                    </h4>
-                    <ul className="mt-2 space-y-2">
-                      {pick.whyPicked.map((reason, rIdx) => (
-                        <li key={rIdx} className="flex items-start gap-2 text-xs leading-relaxed text-white/80">
-                          <span className="mt-0.5 text-emerald-300">✓</span>
-                          <span>{reason}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>}
-                </div>
-
-                {/* Exit & Risk Footer */}
-                <div className="mt-4 space-y-1.5 border-t border-white/10 pt-3 text-xs">
-                  <div className="text-white/75">
-                    <span className="font-semibold text-white/50">Exit plan:</span> {pick.exitRule}
-                  </div>
-                  <div className="text-rose-200/80">
-                    <span className="font-semibold text-rose-300/90">Risk watch:</span> {pick.riskWatch}
-                  </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </div>

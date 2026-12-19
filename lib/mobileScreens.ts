@@ -41,7 +41,7 @@ import { getConsolidatedIndiaHoldings } from "@/lib/portfolioHoldings";
 import { getStrategyLeaderboard, type LeaderboardRow } from "@/lib/strategyLeaderboard";
 import { getForwardTestScorecard } from "@/lib/forwardTest";
 import { getStrategyRetrospectiveScorecards } from "@/lib/strategyRetrospective";
-import { getTopPicks } from "@/lib/topPicks";
+import { getTopPicks, topPickQuoteTime } from "@/lib/topPicks";
 
 /**
  * Server-driven mobile screens. Every value is computed and formatted here from the same
@@ -1404,10 +1404,14 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
     },
     score: `${pick.score}/100`,
     metrics: [
-      { label: "Price", value: fmt(pick.price) },
+      { label: "Reference price", value: fmt(pick.price) },
       { label: "Trigger", value: fmt(pick.entryPrice) },
       { label: "Maximum entry", value: fmt(pick.cappedEntry?.maximumEntry ?? null) },
-      { label: "Live ask", value: fmt(pick.cappedEntry?.ask ?? null) },
+      {
+        label: "Verified ask",
+        value: pick.cappedEntry?.ask != null ? fmt(pick.cappedEntry.ask) : "Unavailable",
+      },
+      { label: "Quote time", value: topPickQuoteTime(pick, market) ?? "—" },
       {
         label: "Stop",
         value: pick.stopLoss !== null
