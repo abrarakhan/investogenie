@@ -81,7 +81,31 @@ export interface TopPicksResult {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+const TOP_PICKS_CACHE_TTL_MS = 30_000;
+const topPicksCache = new Map<string, { at: number; data: TopPicksResult }>();
+const topPicksInflight = new Map<string, Promise<TopPicksResult>>();
+
 export async function getTopPicks(market: MarketId, userId: string): Promise<TopPicksResult> {
+  const key = `${userId}:${market}`;
+  const cached = topPicksCache.get(key);
+  if (cached && Date.now() - cached.at < TOP_PICKS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  const existing = topPicksInflight.get(key);
+  if (existing) return existing;
+  const pending = computeTopPicks(market, userId)
+    .then((data) => {
+      topPicksCache.set(key, { at: Date.now(), data });
+      return data;
+    })
+    .finally(() => {
+      topPicksInflight.delete(key);
+    });
+  topPicksInflight.set(key, pending);
+  return pending;
+}
+
+async function computeTopPicks(market: MarketId, userId: string): Promise<TopPicksResult> {
   const settings = await getUserSwingSettings(userId);
   const [tactical, rotation, strongCandidates] = await Promise.all([
     getTacticalRadar(market, userId, 10).catch(() => null),

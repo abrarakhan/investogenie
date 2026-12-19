@@ -348,7 +348,7 @@ export async function getTacticalRadar(
     query<BenchRow>(
       `select a.ticker, q.price, q.change_pct,
               case
-                when b50.bar_count = 50 and b50.latest_bar_date = $3 and b50.sma50 > 0
+                when b50.bar_count = 50 and b50.latest_bar_date = $3::text and b50.sma50 > 0
                 then ((q.price - b50.sma50) / b50.sma50) * 100
                 else null
               end as distance_sma_50_pct
@@ -373,7 +373,7 @@ export async function getTacticalRadar(
          and a.ticker = any($2)
          and q.as_of >= $4::date
        order by
-         case when b50.bar_count = 50 and b50.latest_bar_date = $3 and b50.sma50 > 0 then 0 else 1 end asc,
+         case when b50.bar_count = 50 and b50.latest_bar_date = $3::text and b50.sma50 > 0 then 0 else 1 end asc,
          array_position($2::text[], a.ticker) asc
        limit 1`,
       [country, benchmarkTickers, expectedSession, requiredQuoteDate],
