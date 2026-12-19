@@ -55,7 +55,7 @@ export default async function TopPicksPage({
       title="Today's Top Picks"
       subtitle="One unified shortlist — the app checks market health, filters out already-extended spikes, and explains why each stock qualified."
     >
-      {data.picks.length > 0 && !data.picks.some((pick) => pick.cappedEntry?.state === "Entry zone") && (
+      {market === "IN" && data.picks.length > 0 && !data.picks.some((pick) => pick.cappedEntry?.state === "Entry zone") && (
         <p className="mb-4 text-sm text-white/65">No verified entries inside the price cap.</p>
       )}
       <div className="space-y-6">
@@ -138,12 +138,14 @@ export default async function TopPicksPage({
                       </div>
                       <div className="text-right">
                         <div className="text-lg font-extrabold text-white">
-                          {formatPrice(pick.cappedEntry?.ask ?? null, market)}
+                          {formatPrice(market === "IN" ? (pick.cappedEntry?.ask ?? null) : pick.price, market)}
                         </div>
                         <div className="text-xs text-white/60">
-                          {quoteTime ? `Verified ask · ${quoteTime}` : "Verified ask unavailable"}
+                          {market === "IN"
+                            ? (quoteTime ? `Verified ask · ${quoteTime}` : "Verified ask unavailable")
+                            : "Latest reference price"}
                         </div>
-                        {quoteTime === null && <div className="mt-1 text-xs text-white/55">
+                        {market === "IN" && quoteTime === null && <div className="mt-1 text-xs text-white/55">
                           Reference price {formatPrice(pick.price, market)}
                         </div>}
                         <div className="mt-0.5 text-xs font-semibold text-white/55">
@@ -157,8 +159,8 @@ export default async function TopPicksPage({
                       {pick.cappedEntry?.state ?? "Watch only"} · {pick.headline}
                     </p>
 
-                    {/* 4-Box Plan Strip */}
-                    <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {/* 5-Box Plan Strip */}
+                    <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
                       <div className="rounded-xl border border-white/10 bg-black/30 p-3">
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Trigger</div>
                         <div className="mt-1 text-sm font-bold text-white">{formatPrice(pick.entryPrice, market)}</div>

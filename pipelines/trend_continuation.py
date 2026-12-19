@@ -138,6 +138,9 @@ IGNITION_MIN_TURNOVER = 1e8  # Rs 10 crore
 # delivered than on a normal day for this stock.
 ACCUMULATION_MIN_DELIV_PCT = 55.0
 ACCUMULATION_MIN_REL_DELIV = 2.5
+# Prevent extreme-volume intraday churn spikes (e.g. 6.7% delivery on 80x volume)
+# from passing the relative-delivery OR branch as "institutional accumulation".
+ACCUMULATION_MIN_DELIV_FLOOR = 25.0
 # A rebound against the trend has to clear a higher delivery bar, because the trend
 # itself is not supporting the case.
 EP_MIN_DELIV_PCT = 65.0
@@ -153,9 +156,20 @@ PATH_B_SESSIONS = 3
 # its low on heavy volume is distribution wearing a breakout's clothes.
 MIN_IBS = 0.75
 
-# Anti-chasing. Past these the move is not mid-way, whatever else it looks like.
-EXHAUSTION_5D_GAIN_PCT = 22.0
+# Anti-chasing. Tightened 5-day and SMA20 ceilings so Mid-Way catches moves early
+# rather than after a +20% spike, while keeping RSI at 80 so a fresh +4% breakout
+# from a flat sideways base (where RSI briefly spikes) is not falsely blocked.
+EXHAUSTION_5D_GAIN_PCT = 12.0
 EXHAUSTION_RSI = 80.0
+MIDWAY_MAX_DIST_SMA20_PCT = 8.5
+
+# Early pre-ignition coil (1-3 sessions before the expansion spike).
+COIL_MAX_DIST_SMA20_PCT = 4.5
+COIL_MIN_GAIN_5D_PCT = -2.0
+COIL_MAX_GAIN_5D_PCT = 5.0
+COIL_MAX_ATR_RATIO = 0.78
+COIL_MAX_DIST_20D_HIGH_PCT = 2.5
+COIL_MIN_DELIV_PCT = 40.0
 
 # Strength shown on a day the index fell is worth more than the same strength on a day
 # everything rose. These bounds define "the index was red and this stock was not".
@@ -164,6 +178,7 @@ RED_INDEX_STOCK_RETURN_PCT = 3.0
 RED_INDEX_SCORE_BOOST = 5
 
 SETUP_STAGE2 = "STAGE2_IMPULSE"
+SETUP_STAGE2_COIL = "STAGE2_COIL"
 SETUP_EP_REBOUND = "EP_REBOUND"
 SETUP_STAIR_STEP = "STAIR_STEP"
 CATALYST_EP = "EP"
@@ -235,9 +250,12 @@ def relative_delivery(deliv_qty: float | None, baseline: float | None) -> float 
 
 
 def accumulation_confirmed(deliv_pct: float | None, rel_deliv: float | None) -> bool:
-    """Either a high delivery share, or far more delivered stock than usual."""
-    return ((deliv_pct is not None and deliv_pct >= ACCUMULATION_MIN_DELIV_PCT)
-            or (rel_deliv is not None and rel_deliv >= ACCUMULATION_MIN_REL_DELIV))
+    """Either a high delivery share, or far more delivered stock than usual (with a floor)."""
+    if deliv_pct is not None and deliv_pct >= ACCUMULATION_MIN_DELIV_PCT:
+        return True
+    if rel_deliv is not None and rel_deliv >= ACCUMULATION_MIN_REL_DELIV:
+        return deliv_pct is None or deliv_pct >= ACCUMULATION_MIN_DELIV_FLOOR
+    return False
 
 
 def trend_regime_ok(close: float, ema20: float | None, sma50: float | None,
@@ -300,9 +318,50 @@ def exhaustion(series: list[Bar]) -> tuple[bool, float | None, float | None]:
     gain_5d = None
     if len(closes) >= 6 and closes[-6] > 0:
         gain_5d = (closes[-1] / closes[-6] - 1.0) * 100.0
-    spent = ((gain_5d is not None and gain_5d > EXHAUSTION_5D_GAIN_PCT)
-             or (rsi is not None and rsi >= EXHAUSTION_RSI))
+    sma20 = _simple_average(closes, 20)
+    dist_sma20_pct = ((closes[-1] / sma20 - 1.0) * 100.0) if (sma20 and sma20 > 0) else None
+    spent = (
+        (gain_5d is not None and gain_5d > EXHAUSTION_5D_GAIN_PCT)
+        or (rsi is not None and rsi >= EXHAUSTION_RSI)
+        or (dist_sma20_pct is not None and dist_sma20_pct > MIDWAY_MAX_DIST_SMA20_PCT)
+    )
     return spent, gain_5d, rsi
+
+
+def stage2_coil_qualified(
+    series: list[Bar],
+    deliv_pct: float | None,
+    *,
+    ema20: float | None,
+    sma50: float | None,
+    sma200: float | None,
+) -> bool:
+    """Tight Stage-2 base pressing near its 20-day high before the expansion spike."""
+    if len(series) < 25 or not trend_regime_ok(series[-1].close, ema20, sma50, sma200):
+        return False
+    if deliv_pct is None or deliv_pct < COIL_MIN_DELIV_PCT:
+        return False
+    closes = [b.close for b in series]
+    sma20 = _simple_average(closes, 20)
+    if not sma20 or sma20 <= 0 or closes[-6] <= 0:
+        return False
+    dist_sma20_pct = (closes[-1] / sma20 - 1.0) * 100.0
+    gain_5d = (closes[-1] / closes[-6] - 1.0) * 100.0
+    if not (0.0 <= dist_sma20_pct <= COIL_MAX_DIST_SMA20_PCT):
+        return False
+    if not (COIL_MIN_GAIN_5D_PCT <= gain_5d <= COIL_MAX_GAIN_5D_PCT):
+        return False
+    prior_20_high = max(b.high for b in series[-21:-1])
+    if prior_20_high <= 0:
+        return False
+    dist_high_pct = (prior_20_high - closes[-1]) / prior_20_high * 100.0
+    if not (0.0 <= dist_high_pct <= COIL_MAX_DIST_20D_HIGH_PCT):
+        return False
+    atr14 = _atr(series)
+    atr5 = _atr(series, 5)
+    if not (math.isfinite(atr14) and math.isfinite(atr5) and atr14 > 0 and atr5 > 0):
+        return False
+    return atr5 <= COIL_MAX_ATR_RATIO * atr14
 
 
 def _ignition_turnover_ok(series: list[Bar], delivery: DeliveryHistory) -> bool:
@@ -464,6 +523,15 @@ def midway_breakout_levels(completed: list[Bar], variant: str, setup_age: int) -
         if setup_age == 0:
             return {"stairStepHigh": max(bar.high for bar in completed[setup_index - 2:setup_index + 1])}
         return vdu_pause_levels(completed, variant, setup_age)
+    if variant == SETUP_STAGE2_COIL:
+        if setup_age != 0 or setup_index < 4:
+            return {}
+        box = completed[setup_index - 4:setup_index + 1]
+        return {
+            "previousSessionHigh": max(bar.high for bar in box),
+            "insideDay": False,
+            "coilBoxLow": min(bar.low for bar in box),
+        }
     ignition = completed[setup_index]
     if setup_age == 0:
         return {"previousSessionHigh": ignition.high, "insideDay": False}
@@ -497,6 +565,13 @@ def midway_geometry(completed: list[Bar], variant: str, setup_age: int,
             return None, None, None, atr14
         anchor_low = float(pause_low) if pause_low is not None else completed[first_index].low
         max_risk = STAIRCASE_MAX_RISK
+    elif variant == SETUP_STAGE2_COIL:
+        entry = levels.get("previousSessionHigh")
+        coil_low = levels.get("coilBoxLow")
+        if coil_low is None:
+            return None, None, None, atr14
+        anchor_low = float(coil_low)
+        max_risk = 0.06
     else:
         entry = levels.get("previousSessionHigh")
         anchor_low = float(pause_low) if pause_low is not None else completed[setup_index].low
@@ -550,6 +625,9 @@ def assess_midway(
     )
 
     spent, gain_5d, rsi = exhaustion(series)
+    closes_tmp = [b.close for b in series]
+    sma20_tmp = _simple_average(closes_tmp, 20)
+    dist_sma20 = ((current.close / sma20_tmp - 1.0) * 100.0) if (sma20_tmp and sma20_tmp > 0) else None
     features.update(exhausted=spent, exhaustion_gain_5d=gain_5d, exhaustion_rsi_14=rsi)
     if spent:
         detail = []
@@ -557,15 +635,21 @@ def assess_midway(
             detail.append(f"{gain_5d:.1f}% over five sessions, above the {EXHAUSTION_5D_GAIN_PCT:.0f}% ceiling")
         if rsi is not None and rsi >= EXHAUSTION_RSI:
             detail.append(f"14-day RSI {rsi:.0f}, at or above {EXHAUSTION_RSI:.0f}")
+        if dist_sma20 is not None and dist_sma20 > MIDWAY_MAX_DIST_SMA20_PCT:
+            detail.append(f"{dist_sma20:.1f}% above SMA20, above the {MIDWAY_MAX_DIST_SMA20_PCT:.1f}% ceiling")
         features["midway_reasons"] = [
             "The move has already run: " + "; ".join(detail) + ". Mid-way entries are closed."
         ]
         return features
 
-    if not accumulation_confirmed(today.deliv_pct, rel_deliv):
-        return features
-    if not _ignition_turnover_ok(series, delivery):
-        return features
+    coil_candidate = stage2_coil_qualified(
+        series, today.deliv_pct, ema20=ema20, sma50=sma50, sma200=sma200,
+    )
+    if not coil_candidate:
+        if not accumulation_confirmed(today.deliv_pct, rel_deliv):
+            return features
+        if not _ignition_turnover_ok(series, delivery):
+            return features
 
     in_trend = trend_regime_ok(current.close, ema20, sma50, sma200)
     rebound = (not in_trend) and ep_rebound_ok(
@@ -577,17 +661,19 @@ def assess_midway(
     strong_close = ibs is not None and ibs >= MIN_IBS
     # Path A takes one decisive bar. A rebound may substitute its catalyst candle's
     # delivery for the volume expansion, because the event is the ignition.
-    path_a = strong_close and (
+    path_a = strong_close and accumulation_confirmed(today.deliv_pct, rel_deliv) and _ignition_turnover_ok(series, delivery) and (
         (rvol is not None and rvol >= PATH_A_MIN_RVOL)
         or (rebound and today.deliv_pct is not None and today.deliv_pct >= EP_MIN_DELIV_PCT)
     )
     variant = None
     if path_a:
         variant = SETUP_EP_REBOUND if rebound else SETUP_STAGE2
-    elif in_trend and stair_step_qualified(series):
+    elif in_trend and accumulation_confirmed(today.deliv_pct, rel_deliv) and _ignition_turnover_ok(series, delivery) and stair_step_qualified(series):
         # The stair-step is a trend-following shape by construction; a rebound that has
         # not reclaimed its averages has no stair to step on.
         variant = SETUP_STAIR_STEP
+    elif coil_candidate:
+        variant = SETUP_STAGE2_COIL
     if variant is None:
         return features
 
@@ -596,6 +682,9 @@ def assess_midway(
     if variant == SETUP_STAIR_STEP:
         reasons.append(
             f"Three consecutive strong closes on {PATH_B_MIN_AVG_RVOL:.1f}x+ average volume.")
+    elif variant == SETUP_STAGE2_COIL:
+        reasons.append(
+            f"Early Stage-2 coil: tight volatility contraction near SMA20 ({dist_sma20:+.1f}%) with {today.deliv_pct:.0f}% delivery before the breakout spike.")
     elif variant == SETUP_EP_REBOUND:
         reasons.append(
             f"Event rebound: results {days_since_results} session(s) ago, "
@@ -1059,6 +1148,17 @@ def _apply_midway(result: dict, midway: dict, series: list[Bar]) -> dict:
 
     if midway["setup_variant"] is None:
         return {**result, "metrics": metrics}
+
+    # Respect a live reversal day: do not promote a stock bleeding red in the lower
+    # half of today's range back up to CONTINUATION_WATCH.
+    if result.get("metrics", {}).get("reversed") is True:
+        return {
+            **result,
+            "status": "NOT_QUALIFIED",
+            "ready": False,
+            "entry": None,
+            "metrics": metrics,
+        }
 
     boosted = min(100, result.get("score", 0) + midway["midway_score_boost"])
     entry, stop, target = (midway.get("planned_entry"), midway.get("planned_stop"),

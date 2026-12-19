@@ -1,4 +1,4 @@
-import { getCappedEntries } from "@/lib/cappedEntry";
+import { getCappedEntries, type CappedEntry } from "@/lib/cappedEntry";
 import { workerQuery } from "@/lib/db";
 import { getMomentumBothCandidates, type MomentumBothResult } from "@/features/momentum/service";
 import { getUserSwingSettings, type SwingSettings } from "@/lib/settings";
@@ -6,7 +6,7 @@ import { getStrongSwingCandidates, type StrongSwingCandidate } from "@/features/
 import { getSwingTradeLedger, type SwingLedgerTrade } from "@/lib/swingTradeLedger";
 import { advanceRecoveryAlertState, buildRecoveryTransitionAlerts, type RecoveryAlertCandidate } from "@/lib/tradeRecoveryAlerts";
 import { markLiveMarketTargets } from "@/lib/liveMarketTargets";
-import { isMarketOpenNow } from "@/lib/market-calendar.mjs";
+import { isMarketOpenNow, zonedMarketClock } from "@/lib/market-calendar.mjs";
 import { getMobileAlertPreferences, type MobileAlertPreferences } from "@/lib/mobileAlertPreferences";
 import { getTrendContinuationCandidates, type TrendContinuationCandidate } from "@/features/trend-continuation/service";
 import { getTacticalRadar } from "@/lib/tacticalRadar";
@@ -49,6 +49,7 @@ interface CandidateSignal {
   midway?: boolean;
   quoteAsOf: string | null;
   maximumEntry?: number;
+  cappedEntry?: CappedEntry;
   execution?: {
     price: number | null; quoteAt: string | null;
     entry: number | null; stop: number | null; target: number | null;
@@ -273,7 +274,10 @@ async function candidateSignals(
       const check = entryChecks[index++];
       candidate.ready = check?.state === "Entry zone"
         && (candidate.engine !== "STRONG_SWING" || tactical?.context.regime !== "DEFENSIVE");
-      if (candidate.ready && check.maximumEntry !== null) candidate.maximumEntry = check.maximumEntry;
+      if (candidate.ready && check.maximumEntry !== null) {
+        candidate.maximumEntry = check.maximumEntry;
+        candidate.cappedEntry = check;
+      }
     }
     signals.sort((a, b) => Number(b.engine === "TACTICAL_RADAR") - Number(a.engine === "TACTICAL_RADAR"));
   }
@@ -334,15 +338,58 @@ async function dispatchCandidateAlerts(
       ? `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open that section to review it.`
       : `${candidate.ticker} · maximum entry ${market === "IN" ? "₹" : "$"}${entryCap.toFixed(2)}. Recheck the live ask in Top Picks.`;
     const browserKind = candidate.engine === "TACTICAL_RADAR" ? "TACTICAL_RADAR" : "CANDIDATE_READY";
+    let reviewId: string | null = null;
+    if (notificationAllowed && (newlyReady || transitioned)) {
+      const sessionDate = zonedMarketClock(market).date;
+      // Reuse any existing same-day archive row so retries/ticks never insert duplicates
+      // (duplicates break 1:1 automatic fill matching in trade_review_links).
+      const existingReview = await workerQuery<{ id: string }>(
+        `select id::text from public.trade_review_alerts
+          where user_id=$1 and market=$2 and asset_id=$3
+            and engine=$4 and status=$5 and session_date=$6::date
+          order by captured_at asc
+          limit 1`,
+        [userId, market, candidate.assetId, candidate.engine, candidate.status, sessionDate],
+      );
+      if (existingReview[0]?.id) {
+        reviewId = existingReview[0].id;
+      } else {
+        const capped = candidate.cappedEntry;
+        const evidence = capped ? {
+          ...capped.audit, trigger: capped.trigger, maximumEntry: capped.maximumEntry,
+          stop: capped.stop, resistance: capped.resistance, decision: capped.state,
+        } : {
+          trigger: candidate.execution?.entry ?? null,
+          stop: candidate.execution?.stop ?? null,
+          resistance: candidate.execution?.target ?? null,
+          decisionPrice: candidate.execution?.price ?? null,
+          decisionQuoteAt: candidate.execution?.quoteAt ?? null,
+        };
+        const [review] = await workerQuery<{ id: string }>(
+          `insert into public.trade_review_alerts (user_id,market,asset_id,engine,status,session_date,evidence)
+           select $1,$2,$3,$4,$5,$6,
+                  case when $8::boolean then $7::jsonb else jsonb_strip_nulls(jsonb_build_object(
+                    'ask',q.best_ask,'bid',q.best_bid,'last',q.price,
+                    'quoteAt',q.updated_at,'quoteSource',q.source,
+                    'quotePurpose','Broker quote observed when the alert was archived'
+                  )) || jsonb_strip_nulls($7::jsonb) end
+             from (select 1) seed left join public.latest_quotes q on q.asset_id=$3
+           returning id::text`,
+          [userId, market, candidate.assetId, candidate.engine, candidate.status,
+            sessionDate, JSON.stringify(evidence), Boolean(capped)],
+        );
+        reviewId = review?.id ?? null;
+      }
+    }
     if (newlyReady && notificationAllowed) {
       await workerQuery(
         `insert into public.browser_notification_events
-           (user_id,market,kind,asset_id,title,body,route,signature,market_date)
-         values($1,$2,$3,$4,$5,$6,$7,$8,
+           (user_id,market,kind,asset_id,title,body,route,signature,trade_review_alert_id,market_date)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,
            (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
          on conflict(user_id,signature,market_date) do nothing`,
         [userId, market, browserKind, candidate.assetId, title, messageBody,
-          entryCap === undefined ? candidateAlertDestination(market, candidate.engine) : `/terminal/${market.toLowerCase()}/top-picks`, `${candidate.engine}|${candidate.assetId}|${candidate.status}`],
+          entryCap === undefined ? candidateAlertDestination(market, candidate.engine) : `/terminal/${market.toLowerCase()}/top-picks`, `${candidate.engine}|${candidate.assetId}|${candidate.status}`, reviewId],
       );
     }
     if (candidate.earlyWatch === true && notificationAllowed) {
@@ -369,10 +416,10 @@ async function dispatchCandidateAlerts(
       delivered += sentCount;
       await workerQuery(
         `insert into public.mobile_notification_log
-           (user_id,asset_id,engine,market,recommendation,signature,quote_updated_at,sent_count,failed_count)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+           (user_id,asset_id,engine,market,recommendation,signature,quote_updated_at,sent_count,failed_count,trade_review_alert_id)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
         [userId, candidate.assetId, candidate.engine, market, candidate.status,
-          `${candidate.engine}|${candidate.status}`, candidate.quoteAsOf, sentCount, failedCount],
+          `${candidate.engine}|${candidate.status}`, candidate.quoteAsOf, sentCount, failedCount, reviewId],
       );
     }
     if (statusChanged) {

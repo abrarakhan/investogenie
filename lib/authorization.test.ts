@@ -181,6 +181,9 @@ const ACTIONS: Record<string, Record<string, ActionPolicy>> = {
     addSwingTrade: "session", updateSwingTrade: "session", confirmSwingTradeGtt: "session",
     recordSwingTradeSale: "session", updateSwingTradeSale: "session", deleteSwingTrade: "session",
   },
+  "app/terminal/[market]/trade-review/actions.ts": {
+    linkTradeReviewFill: "session", unlinkTradeReviewFill: "session",
+  },
   "app/terminal/[market]/adaptive-allocation/actions.ts": { saveAdaptiveStrategy: "session", deleteAdaptiveStrategy: "session" },
   "app/terminal/[market]/news-swing/actions.ts": { refreshNewsSwing: "admin" },
   "app/portfolio/fund-mapping/gmail-actions.ts": {

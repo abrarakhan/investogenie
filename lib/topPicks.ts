@@ -284,33 +284,46 @@ export async function getTopPicks(market: MarketId, userId: string): Promise<Top
   }
 
   const pools = [coiledPicks, snapbackPicks, strongPicks, corePicks];
-  const scan = pools.flat().filter((pick) => pick.category !== "CORE_LEADER");
-  const levels = await getCappedEntries(market, scan.map((pick) => ({
-    assetId: pick.assetId,
-    mode: pick.category === "EARLY_STRONG_SWING" ? "breakout" : "pullback",
-    trigger: pick.entryPrice,
-    stop: pick.stopLoss,
-    setupReady: pick.category !== "EARLY_STRONG_SWING"
-      || (pick.categoryLabel === "Fresh Strong Swing" && tactical?.context.regime !== "DEFENSIVE"),
-  }))).catch((error) => {
-    console.error("[top-picks] entry verification failed:", error);
-    return [];
-  });
+  const scan = market === "IN" ? pools.flat().filter((pick) => pick.category !== "CORE_LEADER") : [];
+  const levels = scan.length
+    ? await getCappedEntries(market, scan.map((pick) => ({
+      assetId: pick.assetId,
+      mode: pick.category === "EARLY_STRONG_SWING" ? "breakout" : "pullback",
+      trigger: pick.entryPrice,
+      stop: pick.stopLoss,
+      setupReady: pick.category !== "EARLY_STRONG_SWING"
+        || (pick.categoryLabel === "Fresh Strong Swing" && tactical?.context.regime !== "DEFENSIVE"),
+    }))).catch((error) => {
+      console.error("[top-picks] entry verification failed:", error);
+      return [];
+    })
+    : [];
   for (const [index, pick] of scan.entries()) {
     const level = levels[index];
+    if (!level) continue;
+    const origReasons = pick.whyPicked;
     pick.cappedEntry = level;
-    pick.entryPrice = level?.trigger ?? null;
-    pick.stopLoss = level?.stop ?? null;
-    pick.targetPrice = level?.resistance ?? null;
-    pick.stopRiskPct = null;
-    pick.exitRule = "Review at resistance or structural invalidation";
-    pick.riskWatch = "Refresh Top Picks to check the latest verified ask against the maximum entry.";
-    pick.whyPicked = pick.metrics.return5d === null ? [] : [
-      `Price change over five completed sessions: ${pick.metrics.return5d.toFixed(1)}%.`,
-    ];
-    pick.headline = level?.state === "Entry zone"
-      ? "The verified ask was within the entry zone at the displayed time."
-      : "Watch for a confirmed entry within the price cap.";
+    pick.entryPrice = level.trigger ?? pick.entryPrice;
+    pick.stopLoss = level.stop ?? pick.stopLoss;
+    pick.targetPrice = level.resistance ?? pick.targetPrice;
+    pick.stopRiskPct = pick.entryPrice !== null && pick.stopLoss !== null && pick.entryPrice > 0
+      ? r2(((pick.entryPrice - pick.stopLoss) / pick.entryPrice) * 100)
+      : null;
+    pick.exitRule = level.resistance !== null
+      ? `Review at resistance ${level.resistance.toFixed(2)} or stop ${pick.stopLoss?.toFixed(2) ?? "—"}`
+      : "Review at resistance or structural invalidation";
+    pick.riskWatch = pick.stopLoss !== null
+      ? `Invalidates below ${pick.stopLoss.toFixed(2)}${pick.stopRiskPct !== null ? ` (-${pick.stopRiskPct.toFixed(1)}% from trigger)` : ""}. Recheck the latest verified ask against the maximum entry.`
+      : "Refresh Top Picks to check the latest verified ask against the maximum entry.";
+    const capNote = level.maximumEntry !== null
+      ? `Price cap guard: maximum entry ${level.maximumEntry.toFixed(2)} against overhead resistance ${level.resistance?.toFixed(2) ?? "—"} (after 0.30% est. round-trip costs for 2:1 reward:risk).`
+      : "No nearby overhead resistance peak in the last 65 sessions — stays watch-only until a capped zone forms.";
+    pick.whyPicked = [...origReasons, capNote];
+    pick.headline = level.state === "Entry zone"
+      ? `Verified ask was inside the capped entry zone (max ${level.maximumEntry?.toFixed(2) ?? "—"}) at the displayed time.`
+      : level.state === "Extended · wait for retest"
+        ? `Above the maximum entry (${level.maximumEntry?.toFixed(2) ?? "—"}) — wait for a pullback/retest instead of chasing.`
+        : pick.headline;
   }
   const picks: TopPickItem[] = [];
   const seen = new Set<string>();

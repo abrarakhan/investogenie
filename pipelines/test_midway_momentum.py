@@ -53,6 +53,11 @@ class Accumulation(unittest.TestCase):
     def test_an_ordinary_day_confirms_nothing(self):
         self.assertFalse(accumulation_confirmed(40.0, 1.1))
 
+    def test_low_delivery_intraday_churn_spike_is_rejected(self):
+        # BANCOINDIA Dec 11 regression: 81x volume gave 17.1x rel delivery with only 6.74% delivery.
+        self.assertFalse(accumulation_confirmed(6.74, 17.1))
+        self.assertTrue(accumulation_confirmed(30.0, 3.0))
+
     def test_missing_evidence_is_not_confirmation(self):
         self.assertFalse(accumulation_confirmed(None, None))
 
@@ -313,6 +318,48 @@ class MidwayVariants(unittest.TestCase):
         self.assertEqual(result["entry"], impulse.high)
         self.assertLess(result["stop"], pause2.low)
         self.assertTrue(any("VDU pause" in reason for reason in result["reasons"]))
+
+    def test_stage_two_early_coil_qualifies_before_breakout_spike(self):
+        from pipelines.trend_continuation import SETUP_STAGE2_COIL, stage2_coil_qualified
+        # 210-session healthy Stage-2 uptrend ending in 5 tight low-ATR coil bars near 20d high.
+        series = []
+        for i in range(205):
+            c = 100.0 + i * 0.2 + (0.6 if i % 2 == 0 else -0.6)
+            series.append(bar(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", c - 0.8, c + 1.5, c - 1.5, c, 1_000_000))
+        top = series[-1].close
+        for j in range(5):
+            c = top + (0.05 if j % 2 == 0 else -0.05)
+            series.append(bar(f"2026-10-{10 + j:02d}", c - 0.1, c + 0.25, c - 0.25, c, 700_000))
+        delivery = DeliveryHistory(
+            {series[-1].date: DeliveryDay(deliv_pct=48.0, deliv_qty=336_000, turnover=1.2e8)},
+            avg_deliv_qty_20d=300_000,
+        )
+        closes = [b.close for b in series]
+        sma50 = sum(closes[-50:]) / 50.0
+        sma200 = sum(closes[-200:]) / 200.0
+        ema20 = sum(closes[-20:]) / 20.0
+        self.assertTrue(stage2_coil_qualified(series, 48.0, ema20=ema20, sma50=sma50, sma200=sma200))
+        res = assess_trend_continuation(series, delivery=delivery)
+        self.assertEqual(res["metrics"]["setup_variant"], SETUP_STAGE2_COIL)
+        self.assertEqual(res["status"], "CONTINUATION_WATCH")
+        self.assertIsNotNone(res["entry"])
+        self.assertIsNotNone(res["stop"])
+        self.assertLess(res["stop"], res["entry"])
+
+    def test_live_reversal_day_is_not_promoted_to_continuation_watch(self):
+        series = rising_series(220, dip=1.5, dip_every=2, volume=1_000_000)
+        close = series[-1].close * 1.05
+        impulse = bar("2026-10-20", close - 3.0, close + 0.05, close - 3.2, close, 4_000_000)
+        # Reversal session: closes down and in the lower half of today's range.
+        reversal = bar("2026-10-21", close - 0.1, close + 0.05, close - 3.0, close - 2.8, 1_200_000)
+        delivery = DeliveryHistory(
+            {impulse.date: DeliveryDay(deliv_pct=62.0, deliv_qty=300_000, turnover=2e8)},
+            avg_deliv_qty_20d=100_000,
+        )
+        res = assess_trend_continuation(series + [impulse, reversal], session_minutes=60, delivery=delivery)
+        self.assertEqual(res["status"], "NOT_QUALIFIED")
+        self.assertFalse(res["ready"])
+        self.assertTrue(res["metrics"]["reversed"])
 
 
 if __name__ == "__main__":

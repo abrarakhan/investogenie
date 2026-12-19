@@ -22,6 +22,7 @@ STAIR_STEP_MIN_TOD_RVOL = 1.8
 VDU_PAUSE_MIN_TOD_RVOL = 1.5
 
 SETUP_STAGE2 = "STAGE2_IMPULSE"
+SETUP_STAGE2_COIL = "STAGE2_COIL"
 SETUP_EP_REBOUND = "EP_REBOUND"
 SETUP_STAIR_STEP = "STAIR_STEP"
 
@@ -123,7 +124,7 @@ def time_of_day_rvol(live: dict[str, Any] | None, curve: dict[str, Any] | None,
 
 
 def required_tod_rvol(setup_variant: str | None, levels: dict[str, Any] | None = None) -> float:
-    if levels and levels.get("vduPause"):
+    if (levels and levels.get("vduPause")) or setup_variant == SETUP_STAGE2_COIL:
         return VDU_PAUSE_MIN_TOD_RVOL
     return STAIR_STEP_MIN_TOD_RVOL if setup_variant == SETUP_STAIR_STEP else IMPULSE_MIN_TOD_RVOL
 

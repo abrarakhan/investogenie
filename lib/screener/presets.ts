@@ -25,7 +25,7 @@ export const PRESETS: Preset[] = [
   // --- Price action --------------------------------------------------------
   { key: "midway_setup", label: "Mid-Way Setup", group: "Price action", highlight: true,
     description: "Active Mid-Way setups (Stage-2 Impulse, EP Rebound, 3D Stair-Step) sorted by 20-day delivery expansion",
-    filters: [{ field: "setup_variant", op: "in", value: ["STAGE2_IMPULSE", "EP_REBOUND", "STAIR_STEP"] }],
+    filters: [{ field: "setup_variant", op: "in", value: ["STAGE2_COIL", "STAGE2_IMPULSE", "EP_REBOUND", "STAIR_STEP"] }],
     sort: { field: "rel_deliv_20d", dir: "desc" } },
   { key: "top_gainers", label: "Top gainers", group: "Price action",
     description: "Biggest 1-day % gains", filters: [{ field: "change_pct_1d", op: "gt", value: 0 }],

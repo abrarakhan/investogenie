@@ -294,6 +294,7 @@ export default function TrendContinuationCandidates({ candidates, planIds, count
  */
 const VARIANT_LABEL: Record<string, string> = {
   STAGE2_IMPULSE: "Stage-2 Impulse",
+  STAGE2_COIL: "Stage-2 Early Coil",
   EP_REBOUND: "EP Rebound",
   STAIR_STEP: "3D Stair-Step",
 };

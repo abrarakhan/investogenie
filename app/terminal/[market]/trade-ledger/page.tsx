@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import AppShell from "@/components/app/AppShell";
 import SwingTradeLedger from "@/components/trade-ledger/SwingTradeLedger";
@@ -52,6 +53,11 @@ export default async function SwingTradeLedgerPage({ params, searchParams }: {
       maxWidth="max-w-6xl"
       actions={<NewsRefreshButton market={market} configured={newsConfig.length > 0} />}
     >
+      <div className="mb-4 flex">
+        <Link className="rounded-lg border border-white/15 px-3 py-2 text-sm" href={`/terminal/${market.toLowerCase()}/trade-review`}>
+          Trade Review
+        </Link>
+      </div>
       <LedgerAutoRefresh market={market} />
       <MarketDataAutoRefresh market={market} assetIds={trades.filter((trade) => trade.status === "OPEN").map((trade) => trade.assetId)} />
       {breeze && <BreezeReconciliationPanel data={breeze} />}

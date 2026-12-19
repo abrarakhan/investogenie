@@ -110,7 +110,7 @@ export const FIELDS: FieldDef[] = [
   { key: "ibs_close", label: "Internal Bar Strength", column: "ibs_close", type: "number", format: "number", sortable: true, historical: true, help: "Where the close sat in the session's range, 0 at the low and 1 at the high" },
   { key: "tod_rvol", label: "Live Volume Pace", column: "tod_rvol", type: "number", format: "number", sortable: true, historical: true, help: "Live cumulative volume divided by the market-specific expected volume at this point in the session" },
   { key: "days_since_results", label: "Sessions Since Results", column: "days_since_results", type: "number", format: "number", sortable: true, historical: true },
-  { key: "setup_variant", label: "Mid-Way Setup", column: "setup_variant", type: "text", format: "text", sortable: true, historical: true, help: "STAGE2_IMPULSE, EP_REBOUND or STAIR_STEP, as recorded by the trend scan" },
+  { key: "setup_variant", label: "Mid-Way Setup", column: "setup_variant", type: "text", format: "text", sortable: true, historical: true, help: "STAGE2_COIL, STAGE2_IMPULSE, EP_REBOUND or STAIR_STEP, as recorded by the trend scan" },
   { key: "catalyst_tag", label: "Catalyst", column: "catalyst_tag", type: "text", format: "text", sortable: true, historical: true, help: "EP for an event-driven move, TECH for a purely technical one" },
 ];
 

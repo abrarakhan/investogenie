@@ -19,6 +19,18 @@ export interface CappedEntry {
   resistance: number | null;
   ask: number | null;
   quoteAt: string | null;
+  audit: {
+    policy: string;
+    mode: EntrySetup["mode"];
+    quoteAt: string | null;
+    quoteSource: string | null;
+    bid: number | null;
+    ask: number | null;
+    last: number | null;
+    completedSession: string;
+    estimatedRoundTripBps: number;
+    bars: Bar[];
+  };
 }
 
 interface Bar { high: number; low: number; close: number; date: string }
@@ -66,10 +78,26 @@ export async function getCappedEntries(market: MarketId, setups: EntrySetup[]): 
       && (row.last ?? 0) > 0 && row.bars.at(-1)?.date === completed;
     return { ...setup, ask, last: row?.last ?? 0, verified, bars: row?.bars ?? [] };
   });
-  const results = await runPythonStrategyBatch<(typeof inputs)[number], Omit<CappedEntry, "ask" | "quoteAt">>("capped_entry", inputs);
-  return results.map((result, i) => ({
-    ...result,
-    ask: inputs[i].verified ? inputs[i].ask : null,
-    quoteAt: byAsset.get(inputs[i].assetId)?.quote_at ?? null,
-  }));
+  const results = await runPythonStrategyBatch<(typeof inputs)[number], Omit<CappedEntry, "ask" | "quoteAt" | "audit">>("capped_entry", inputs);
+  return results.map((result, i) => {
+    const input = inputs[i];
+    const quote = byAsset.get(input.assetId);
+    return {
+      ...result,
+      ask: input.verified ? input.ask : null,
+      quoteAt: quote?.quote_at ?? null,
+      audit: {
+        policy: "capped-entry-v1",
+        mode: input.mode,
+        quoteAt: quote?.quote_at ?? null,
+        quoteSource: quote?.source ?? null,
+        bid: quote?.bid ?? null,
+        ask: quote?.ask ?? null,
+        last: quote?.last ?? null,
+        completedSession: completed,
+        estimatedRoundTripBps: 30,
+        bars: input.bars,
+      },
+    };
+  });
 }
