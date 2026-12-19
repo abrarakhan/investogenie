@@ -123,7 +123,7 @@ $$;
 -- Exact repeated trade-book rows share a fingerprint. Include the order ID or
 -- trade ID when supplied, so distinct, identically priced executions stay distinct.
 create or replace function public.archive_trade_review_fill(s public.breeze_broker_snapshots)
-returns void language sql as $$
+returns void language sql security definer set search_path = public, pg_temp as $$
   with archived as (
   insert into public.trade_review_fills
     (user_id,asset_id,broker_key,exchange,stock_code,order_id,trade_id,side,trade_date,
@@ -183,7 +183,7 @@ returns void language sql as $$
 $$;
 
 create or replace function public.capture_trade_review_fill()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   perform public.archive_trade_review_fill(new);
   return new;

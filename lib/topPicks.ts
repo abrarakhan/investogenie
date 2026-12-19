@@ -81,7 +81,7 @@ export interface TopPicksResult {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-const TOP_PICKS_CACHE_TTL_MS = 30_000;
+const TOP_PICKS_CACHE_TTL_MS = 60_000;
 const topPicksCache = new Map<string, { at: number; data: TopPicksResult }>();
 const topPicksInflight = new Map<string, Promise<TopPicksResult>>();
 

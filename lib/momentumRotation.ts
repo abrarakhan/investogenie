@@ -27,7 +27,7 @@ export interface MomentumRotationSleeve {
   picks: MomentumRotationPick[];
 }
 
-const ROTATION_CACHE_TTL_MS = 5 * 60_000;
+const ROTATION_CACHE_TTL_MS = 30 * 60_000;
 const rotationCache = new Map<MarketId, { at: number; data: MomentumRotationSleeve }>();
 const rotationInflight = new Map<MarketId, Promise<MomentumRotationSleeve>>();
 
@@ -124,6 +124,7 @@ async function computeMomentumRotationSleeve(market: MarketId): Promise<Momentum
          select asset_id,
                 max(case when rn = 1 then close end) as last_close,
                 max(case when rn = 61 then close end) as close_60d,
+                max(abs(close / nullif(prev_close, 0) - 1.0)) filter (where rn <= 61 and prev_close > 0) as max_1d_jump,
                 stddev_samp((close / nullif(prev_close, 0)) - 1.0) filter (where rn <= 20 and prev_close > 0) * 100.0 as vol20_pct
            from bars
           where rn <= 61
@@ -139,6 +140,7 @@ async function computeMomentumRotationSleeve(market: MarketId): Promise<Momentum
          join stats s on s.asset_id = e.asset_id
         where s.close_60d > 0
           and s.vol20_pct > 0.2
+          and coalesce(s.max_1d_jump, 0) <= 0.35
           and ((s.last_close / s.close_60d) - 1.0) > 0.05
         order by risk_adj desc
         limit 5`,
