@@ -2,6 +2,7 @@ import { tenantQuery } from "@/lib/db";
 import { type NewsDirection, type NewsScope } from "@/lib/analytics/newsSwing";
 import { type TradeRiskAssessment, type TradeRiskState } from "@/lib/analytics/tradeRisk";
 import { type TradePlanRevision } from "@/lib/analytics/tradePlanRevision";
+import { buildTradeRiskWatch, type TradeRiskWatch } from "@/lib/tradeRiskWatch";
 import { isMarketOpenNow, isTradingDay, latestExpectedSessionDate, refreshMarketHolidays, zonedMarketClock } from "@/lib/market-calendar.mjs";
 import { runLedgerFollowUpBatch, runLedgerGttBatch, runLedgerOverlayBatch, runLedgerProgressBatch } from "@/lib/swingTradeLedgerPython";
 import { calculateRecoveryTargets } from "@/lib/tradeRecoveryTargets";
@@ -376,6 +377,7 @@ export interface SwingLedgerTrade {
   } | null;
   progress: SwingTradeProgress;
   revisedPlan: TradePlanRevision;
+  riskWatch?: TradeRiskWatch | null;
   risk: TradeRiskAssessment & {
     state: TradeRiskState;
     newsAdjustment: number;
@@ -951,7 +953,7 @@ export async function getSwingTradeLedger(userId: string, market: "IN" | "US"): 
     const { trade } = item;
     const calculated = overlayResults[index];
     const assetImpacts = relevantImpacts.filter((impact) => impact.scope === "ASSET" && impact.asset_id === trade.assetId);
-    return {
+    const enriched = {
       ...trade,
       progress,
       revisedPlan: calculated.revision,
@@ -971,6 +973,23 @@ export async function getSwingTradeLedger(userId: string, market: "IN" | "US"): 
           publishedAt: new Date(impact.published_at).toISOString(),
         })),
       },
+    };
+    return {
+      ...enriched,
+      riskWatch: buildTradeRiskWatch({
+        ticker: enriched.ticker,
+        status: enriched.status,
+        direction: enriched.direction,
+        currency: enriched.currency,
+        currentPrice: enriched.currentPrice,
+        projectedStop: enriched.projectedStop,
+        effectiveTrailingStop: enriched.effectiveTrailingStop,
+        projectedTarget: enriched.projectedTarget,
+        remainingQuantity: enriched.remainingQuantity,
+        progressState: enriched.progress.state,
+        risk: enriched.risk,
+        revisedPlan: enriched.revisedPlan,
+      }),
     };
   });
 }

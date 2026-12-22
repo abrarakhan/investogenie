@@ -107,6 +107,33 @@ export default function TradeLedger({ market }: { market: Market }) {
           )}
         </View>
       )}
+      {item.status === "OPEN" && item.riskWatch && (
+        <View style={[
+          styles.recoveryBox,
+          item.riskWatch.level === "BREACHED" || item.riskWatch.level === "ACTION_REQUIRED"
+            ? styles.riskBreached
+            : item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
+              ? styles.riskCaution
+              : item.riskWatch.level === "UNVERIFIED"
+                ? styles.recoveryUnverified
+                : styles.riskSafe,
+        ]}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.riskWatchLabel}>RISK WATCH · AUTO</Text>
+            <Text style={
+              item.riskWatch.level === "BREACHED" || item.riskWatch.level === "ACTION_REQUIRED"
+                ? styles.badValue
+                : item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
+                  ? styles.warningValue
+                  : styles.goodValue
+            }>
+              {item.riskWatch.badgeLabel}
+            </Text>
+          </View>
+          <Text style={styles.recoveryHeadline}>{item.riskWatch.headline}</Text>
+          <Text style={styles.recoveryMeta}>{item.riskWatch.requiredAction}</Text>
+        </View>
+      )}
       {item.status === "OPEN" && <View style={styles.revisedPlan}>
         <View style={styles.rowBetween}><Text style={styles.revisedPlanTitle}>LIVE REVISED PLAN</Text><Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : item.revisedPlan.action === "EXTEND_RUNNER" ? styles.goodValue : styles.warningValue}>{item.revisedPlan.label.toUpperCase()}</Text></View>
         <Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : styles.evidenceTitle}>{item.revisedPlan.action === "EXIT" ? `ACTION NOW: Exit the remaining ${item.remainingQuantity} shares at the next executable market price. Do not wait for the old target.` : item.revisedPlan.action === "EXTEND_RUNNER" ? `ACTION NOW: Hold toward ${item.revisedPlan.revisedTarget === null ? "--" : money(item.revisedPlan.revisedTarget, market)} while protecting at ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}.` : item.revisedPlan.action === "PROTECT_RECOVERY" ? `ACTION NOW: Hold only above ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}; exit the remaining shares if that level trades.` : `ACTION NOW: Follow the displayed target and protection level for the remaining ${item.remainingQuantity} shares.`}</Text>
@@ -168,6 +195,10 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.72)" }, sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, borderColor: colors.borderStrong, borderWidth: 1, padding: 20, paddingBottom: 36, gap: 12 }, sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "900", marginTop: 8, marginBottom: 10 }, input: { color: colors.text, backgroundColor: colors.surfaceInset, borderColor: colors.borderStrong, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 15, height: 50 },
   recoveryBox: { borderRadius: radius.md, borderWidth: 1, padding: 10, gap: 4 },
   recoveryActive: { backgroundColor: "rgba(14, 165, 233, 0.12)", borderColor: "rgba(56, 189, 248, 0.35)" },
+  riskBreached: { backgroundColor: "rgba(244, 63, 94, 0.12)", borderColor: "rgba(251, 113, 133, 0.4)" },
+  riskCaution: { backgroundColor: "rgba(245, 158, 11, 0.10)", borderColor: "rgba(251, 191, 36, 0.38)" },
+  riskSafe: { backgroundColor: "rgba(16, 185, 129, 0.09)", borderColor: "rgba(52, 211, 153, 0.35)" },
+  riskWatchLabel: { color: colors.textSubtle, fontSize: 10, fontWeight: "900", letterSpacing: 0.9 },
   recoveryUnverified: { backgroundColor: colors.surfaceInset, borderColor: colors.border },
   recoveryTitle: { color: "#7dd3fc", fontSize: 10, fontWeight: "900", letterSpacing: 0.9 },
   recoveryUnverifiedTitle: { color: colors.textSubtle, fontSize: 10, fontWeight: "900", letterSpacing: 0.9 },

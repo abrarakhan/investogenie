@@ -89,6 +89,14 @@ export interface LedgerTrade {
     state: string;
   };
   risk: { state: string; recommendation: string; reasons: string[] };
+  riskWatch?: {
+    level: "BREACHED" | "NEAR_STOP" | "TARGET_HIT" | "ACTION_REQUIRED" | "CAUTION" | "UNVERIFIED" | "SAFE";
+    badgeLabel: string;
+    stopLevel: number | null;
+    distanceToStopPct: number | null;
+    headline: string;
+    requiredAction: string;
+  } | null;
   revisedPlan: {
     action: "FOLLOW_ORIGINAL" | "EXTEND_RUNNER" | "PROTECT_PROFIT" | "PROTECT_RECOVERY" | "EXIT" | "UNAVAILABLE";
     label: string;

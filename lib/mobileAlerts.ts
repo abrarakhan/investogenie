@@ -6,6 +6,7 @@ import { getStrongSwingCandidates, type StrongSwingCandidate } from "@/features/
 import { getSwingTradeLedger, type SwingLedgerTrade } from "@/lib/swingTradeLedger";
 import { advanceRecoveryAlertState, buildRecoveryTransitionAlerts, type RecoveryAlertCandidate } from "@/lib/tradeRecoveryAlerts";
 import { markLiveMarketTargets } from "@/lib/liveMarketTargets";
+import { buildTradeRiskWatch } from "@/lib/tradeRiskWatch";
 import { isMarketOpenNow, zonedMarketClock } from "@/lib/market-calendar.mjs";
 import { getMobileAlertPreferences, type MobileAlertPreferences } from "@/lib/mobileAlertPreferences";
 import { getTrendContinuationCandidates, type TrendContinuationCandidate } from "@/features/trend-continuation/service";
@@ -334,9 +335,12 @@ async function dispatchCandidateAlerts(
     const entryCap = candidate.maximumEntry;
     const title = entryCap === undefined ? `InvestoGenie: ${engineLabel} · ${statusLabel}`
       : `InvestoGenie: ${candidate.engine === "TACTICAL_RADAR" ? "Pullback reclaimed" : "Fresh breakout"} · Entry zone`;
+    const sym = market === "IN" ? "₹" : "$";
+    const cappedAsk = candidate.cappedEntry?.ask;
+    const cappedStop = candidate.cappedEntry?.stop;
     const messageBody = entryCap === undefined
       ? `${candidate.ticker} entered ${statusLabel} in ${engineLabel}. Open that section to review it.`
-      : `${candidate.ticker} · maximum entry ${market === "IN" ? "₹" : "$"}${entryCap.toFixed(2)}. Recheck the live ask in Top Picks.`;
+      : `${candidate.ticker} is in the verified entry zone${cappedAsk != null ? ` (ask ${sym}${cappedAsk.toFixed(2)} ≤ cap ${sym}${entryCap.toFixed(2)}${cappedStop != null ? `, stop ${sym}${cappedStop.toFixed(2)}` : ""})` : ` (max entry ${sym}${entryCap.toFixed(2)})`}.`;
     const browserKind = candidate.engine === "TACTICAL_RADAR" ? "TACTICAL_RADAR" : "CANDIDATE_READY";
     let reviewId: string | null = null;
     if (notificationAllowed && (newlyReady || transitioned)) {
@@ -732,14 +736,33 @@ export async function dispatchMobileTradeAlerts(markets: Array<"IN" | "US">) {
           );
           continue;
         }
+        const watch = trade.riskWatch ?? buildTradeRiskWatch({
+          ticker: trade.ticker,
+          status: trade.status,
+          direction: trade.direction,
+          currency: trade.currency,
+          currentPrice: trade.currentPrice,
+          projectedStop: trade.projectedStop,
+          effectiveTrailingStop: trade.effectiveTrailingStop,
+          projectedTarget: trade.projectedTarget,
+          remainingQuantity: trade.remainingQuantity,
+          progressState: trade.progress.state,
+          risk: trade.risk,
+          revisedPlan: trade.revisedPlan,
+        });
+        const browserTitle = watch
+          ? `InvestoGenie · ${trade.ticker} ${watch.badgeLabel}`
+          : "InvestoGenie trade alert";
+        const browserBody = watch
+          ? `${trade.ticker}: ${watch.headline}. ${watch.requiredAction}`.slice(0, 240)
+          : `${trade.ticker}: ${trade.risk.recommendation.replaceAll("_", " ")}. Open Trade Ledger to review it.`;
         await workerQuery(
           `insert into public.browser_notification_events
              (user_id,market,kind,asset_id,trade_id,title,body,route,signature,market_date)
            values($1,$2,'TRADE_ACTION',$3,$4,$5,$6,$7,$8,
              (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
            on conflict(user_id,signature,market_date) do nothing`,
-          [userId, market, trade.assetId, trade.id, "InvestoGenie trade alert",
-            `${trade.ticker}: ${trade.risk.recommendation.replaceAll("_", " ")}. Open Trade Ledger to review it.`,
+          [userId, market, trade.assetId, trade.id, browserTitle, browserBody,
             `/terminal/${market.toLowerCase()}/trade-ledger`, signature],
         );
         const receipts = userTokens.length ? await sendExpoMessages(userTokens, {

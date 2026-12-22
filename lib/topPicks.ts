@@ -79,6 +79,82 @@ export interface TopPicksResult {
   };
 }
 
+export function applyCappedEntryCopy(
+  pick: TopPickItem,
+  level: CappedEntry,
+  market: MarketId,
+  tacticalContextRegime?: string | null,
+): void {
+  const prevTarget = pick.targetPrice;
+  const origReasons = pick.whyPicked;
+  const fmt = (value: number | null) => {
+    if (value === null || !Number.isFinite(value)) return "—";
+    return `${market === "IN" ? "₹" : "$"}${value.toFixed(2)}`;
+  };
+  pick.cappedEntry = level;
+  pick.entryPrice = level.trigger ?? pick.entryPrice;
+  pick.stopLoss = level.stop ?? pick.stopLoss;
+  pick.targetPrice = level.resistance ?? pick.targetPrice;
+  pick.stopRiskPct = pick.entryPrice !== null && pick.stopLoss !== null && pick.entryPrice > 0
+    ? r2(((pick.entryPrice - pick.stopLoss) / pick.entryPrice) * 100)
+    : null;
+
+  // Keep bullet copy synchronized with the final capped-entry stop risk (never leave stale % behind).
+  const syncedReasons = origReasons.map((reason) => {
+    if (reason.startsWith("Tight risk-reward: clear protective stop ") && pick.stopRiskPct !== null) {
+      return `Tight risk-reward: clear protective stop ${pick.stopRiskPct.toFixed(1)}% away from trigger gives room for a steady swing move without overpaying.`;
+    }
+    if (reason.startsWith("Pre-calculated plan: entry ") && pick.entryPrice !== null && pick.stopLoss !== null && pick.targetPrice !== null) {
+      return `Pre-calculated plan: entry ${pick.entryPrice.toFixed(2)}, stop ${pick.stopLoss.toFixed(2)}${pick.stopRiskPct !== null ? ` (-${pick.stopRiskPct.toFixed(1)}%)` : ""}, target ${pick.targetPrice.toFixed(2)}.`;
+    }
+    return reason;
+  });
+
+  pick.exitRule = level.resistance !== null
+    ? `Review at resistance ${level.resistance.toFixed(2)} or stop ${pick.stopLoss?.toFixed(2) ?? "—"}`
+    : prevTarget !== null
+      ? `Review at resistance ${prevTarget.toFixed(2)} or stop ${pick.stopLoss?.toFixed(2) ?? "—"}`
+      : "Review at resistance or structural invalidation";
+
+  const quoteTime = topPickQuoteTime(pick, market);
+  const stopPart = pick.stopLoss !== null
+    ? `Invalidates below ${fmt(pick.stopLoss)}${pick.stopRiskPct !== null ? ` (-${pick.stopRiskPct.toFixed(1)}% from trigger)` : ""}.`
+    : "Structural stop not yet set.";
+
+  if (level.state === "Entry zone" && level.ask !== null && level.maximumEntry !== null) {
+    pick.riskWatch = `${stopPart} Verified inside cap: ask ${fmt(level.ask)} ≤ max entry ${fmt(level.maximumEntry)}${quoteTime ? ` (${quoteTime})` : ""}.`;
+  } else if (level.state === "Extended · wait for retest" && level.ask !== null && level.maximumEntry !== null) {
+    pick.riskWatch = `${stopPart} Above cap right now: ask ${fmt(level.ask)} > max entry ${fmt(level.maximumEntry)}. Wait for pullback; app monitors automatically.`;
+  } else if (level.state === "Insufficient room" && level.maximumEntry !== null && level.trigger !== null) {
+    pick.riskWatch = `${stopPart} Reward:risk under 2:1 (max entry ${fmt(level.maximumEntry)} below trigger ${fmt(level.trigger)}). Skip this entry; app watches for a better base.`;
+  } else if (level.state === "Waiting for reclaim" || level.state === "Waiting for breakout") {
+    pick.riskWatch = `${stopPart} Trigger ${fmt(level.trigger)} not yet confirmed${level.ask !== null ? ` (ask ${fmt(level.ask)})` : ""}. App alerts you automatically if it enters the zone.`;
+  } else if (level.state === "Quote unverified") {
+    pick.riskWatch = `${stopPart} Live ask unverified (market closed or stale quote). App auto-checks during market hours.`;
+  } else {
+    pick.riskWatch = `${stopPart} Watch-only — app alerts you automatically when a capped entry zone opens.`;
+  }
+
+  const capNote = level.maximumEntry !== null
+    ? `Price cap guard: maximum entry ${level.maximumEntry.toFixed(2)} against overhead resistance ${level.resistance?.toFixed(2) ?? "—"} (after 0.30% est. round-trip costs for 2:1 reward:risk).`
+    : level.resistance === null && prevTarget !== null && level.state === "Watch only"
+      ? `Entry cap paused: pullback trigger was already crossed or no tight prior pullback formed — stays watch-only until a fresh capped base forms (prior resistance reference ${prevTarget.toFixed(2)}).`
+      : "No nearby overhead resistance peak in the last 65 sessions — stays watch-only until a capped zone forms.";
+
+  pick.whyPicked = [...syncedReasons, capNote];
+  pick.headline = level.state === "Entry zone"
+    ? `Verified ask was inside the capped entry zone (max ${level.maximumEntry?.toFixed(2) ?? "—"}) at the displayed time.`
+    : level.state === "Extended · wait for retest"
+      ? `Above the maximum entry (${level.maximumEntry?.toFixed(2) ?? "—"}) — wait for a pullback/retest instead of chasing.`
+      : level.state === "Insufficient room"
+        ? "Overhead resistance is too close to the trigger for a 2:1 reward:risk plan — wait for a cleaner base."
+        : level.state === "Waiting for reclaim" || level.state === "Waiting for breakout"
+          ? `Waiting for trigger ${fmt(level.trigger)} — app alerts you automatically once verified inside the cap.`
+          : tacticalContextRegime === "DEFENSIVE" && pick.category === "EARLY_STRONG_SWING"
+            ? "Defensive market regime — breakout stays watch-only until the benchmark stabilizes."
+            : pick.headline;
+}
+
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 const TOP_PICKS_CACHE_TTL_MS = 60_000;
@@ -325,29 +401,7 @@ async function computeTopPicks(market: MarketId, userId: string): Promise<TopPic
   for (const [index, pick] of scan.entries()) {
     const level = levels[index];
     if (!level) continue;
-    const origReasons = pick.whyPicked;
-    pick.cappedEntry = level;
-    pick.entryPrice = level.trigger ?? pick.entryPrice;
-    pick.stopLoss = level.stop ?? pick.stopLoss;
-    pick.targetPrice = level.resistance ?? pick.targetPrice;
-    pick.stopRiskPct = pick.entryPrice !== null && pick.stopLoss !== null && pick.entryPrice > 0
-      ? r2(((pick.entryPrice - pick.stopLoss) / pick.entryPrice) * 100)
-      : null;
-    pick.exitRule = level.resistance !== null
-      ? `Review at resistance ${level.resistance.toFixed(2)} or stop ${pick.stopLoss?.toFixed(2) ?? "—"}`
-      : "Review at resistance or structural invalidation";
-    pick.riskWatch = pick.stopLoss !== null
-      ? `Invalidates below ${pick.stopLoss.toFixed(2)}${pick.stopRiskPct !== null ? ` (-${pick.stopRiskPct.toFixed(1)}% from trigger)` : ""}. Recheck the latest verified ask against the maximum entry.`
-      : "Refresh Top Picks to check the latest verified ask against the maximum entry.";
-    const capNote = level.maximumEntry !== null
-      ? `Price cap guard: maximum entry ${level.maximumEntry.toFixed(2)} against overhead resistance ${level.resistance?.toFixed(2) ?? "—"} (after 0.30% est. round-trip costs for 2:1 reward:risk).`
-      : "No nearby overhead resistance peak in the last 65 sessions — stays watch-only until a capped zone forms.";
-    pick.whyPicked = [...origReasons, capNote];
-    pick.headline = level.state === "Entry zone"
-      ? `Verified ask was inside the capped entry zone (max ${level.maximumEntry?.toFixed(2) ?? "—"}) at the displayed time.`
-      : level.state === "Extended · wait for retest"
-        ? `Above the maximum entry (${level.maximumEntry?.toFixed(2) ?? "—"}) — wait for a pullback/retest instead of chasing.`
-        : pick.headline;
+    applyCappedEntryCopy(pick, level, market, tactical?.context.regime);
   }
   const picks: TopPickItem[] = [];
   const seen = new Set<string>();

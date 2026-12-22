@@ -4,6 +4,7 @@ import DeleteTradeButton from "@/components/trade-ledger/DeleteTradeButton";
 import OrderCostPreview from "@/components/trade-ledger/OrderCostPreview";
 import PendingSubmit from "@/components/trade-ledger/PendingSubmit";
 import { type SwingLedgerTrade, type SwingTradeLedgerSummary, type SwingTradeState } from "@/lib/swingTradeLedger";
+import { buildTradeRiskWatch } from "@/lib/tradeRiskWatch";
 import { summarizeLedgerBooks } from "@/lib/swingTradeLedgerPython";
 
 const STATE: Record<SwingTradeState, { label: string; style: string }> = {
@@ -235,6 +236,7 @@ function TradeCard({ trade, today, returns }: { trade: SwingLedgerTrade; today: 
           )}
         </div>
       )}
+      {trade.status === "OPEN" && <RiskWatchBanner trade={trade} />}
       {trade.status === "OPEN" && <RevisedPlanPanel trade={trade} />}
       {trade.status === "OPEN" && <TradeRiskPanel trade={trade} />}
       {trade.status === "OPEN" && <GttProtectionPanel trade={trade} />}
@@ -347,6 +349,54 @@ function GttProtectionPanel({ trade }: { trade: SwingLedgerTrade }) {
       Update the order in ICICI Direct first, then confirm here. InvestoGenie does not place or modify broker orders. Gaps, circuits, slippage, and exchange restrictions can still prevent execution at the trigger.
     </p>
   </div>;
+}
+
+function RiskWatchBanner({ trade }: { trade: SwingLedgerTrade }) {
+  const watch = trade.riskWatch ?? buildTradeRiskWatch({
+    ticker: trade.ticker,
+    status: trade.status,
+    direction: trade.direction,
+    currency: trade.currency,
+    currentPrice: trade.currentPrice,
+    projectedStop: trade.projectedStop,
+    effectiveTrailingStop: trade.effectiveTrailingStop,
+    projectedTarget: trade.projectedTarget,
+    remainingQuantity: trade.remainingQuantity,
+    progressState: trade.progress.state,
+    risk: trade.risk,
+    revisedPlan: trade.revisedPlan,
+  });
+  if (!watch) return null;
+  const tone = watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
+    ? "border-rose-500/35 bg-rose-500/[0.10] text-rose-100"
+    : watch.level === "NEAR_STOP" || watch.level === "CAUTION"
+      ? "border-amber-400/35 bg-amber-500/[0.08] text-amber-100"
+      : watch.level === "TARGET_HIT"
+        ? "border-cyan-400/35 bg-cyan-500/[0.08] text-cyan-100"
+        : watch.level === "UNVERIFIED"
+          ? "border-white/15 bg-white/[0.04] text-white/75"
+          : "border-emerald-400/30 bg-emerald-500/[0.06] text-emerald-100";
+  const badgeTone = watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
+    ? "border-rose-400/45 bg-rose-500/20 text-rose-100"
+    : watch.level === "NEAR_STOP" || watch.level === "CAUTION"
+      ? "border-amber-300/45 bg-amber-400/15 text-amber-100"
+      : watch.level === "TARGET_HIT"
+        ? "border-cyan-300/45 bg-cyan-400/15 text-cyan-100"
+        : watch.level === "UNVERIFIED"
+          ? "border-white/25 bg-white/10 text-white/70"
+          : "border-emerald-300/40 bg-emerald-400/15 text-emerald-100";
+  return (
+    <div className={`mt-4 rounded-lg border px-4 py-3 ${tone}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">Risk watch · auto-monitored</span>
+        <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeTone}`}>
+          {watch.badgeLabel}
+        </span>
+      </div>
+      <div className="mt-1.5 text-sm font-bold">{watch.headline}</div>
+      <p className="mt-1 text-xs leading-relaxed opacity-90">{watch.requiredAction}</p>
+    </div>
+  );
 }
 
 function RevisedPlanPanel({ trade }: { trade: SwingLedgerTrade }) {
