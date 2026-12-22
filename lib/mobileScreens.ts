@@ -42,6 +42,7 @@ import { getStrategyLeaderboard, type LeaderboardRow } from "@/lib/strategyLeade
 import { getForwardTestScorecard } from "@/lib/forwardTest";
 import { getStrategyRetrospectiveScorecards } from "@/lib/strategyRetrospective";
 import { getTopPicks, topPickQuoteTime } from "@/lib/topPicks";
+import { getCycleModelReport } from "@/lib/cycleModelReport";
 
 /**
  * Server-driven mobile screens. Every value is computed and formatted here from the same
@@ -1393,7 +1394,10 @@ async function strategyTestsScreen(market: MobileMarket, _params: URLSearchParam
 }
 
 async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, userId: string): Promise<MobileScreen> {
-  const data = await getTopPicks(market, userId);
+  const [data, cycleReport] = await Promise.all([
+    getTopPicks(market, userId),
+    getCycleModelReport(market),
+  ]);
   const fmt = (n: number | null) => n === null ? "—" : (market === "IN" ? `₹${n.toFixed(2)}` : `$${n.toFixed(2)}`);
   const cards: MobileCard[] = data.picks.map((pick, idx) => ({
     id: `top-picks:${pick.category}:${pick.assetId}`,
@@ -1447,6 +1451,42 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
       },
     ],
   }));
+
+  if (cycleReport && cycleReport.candidates.length > 0) {
+    for (const c of cycleReport.candidates.slice(0, 5)) {
+      cards.push({
+        id: `cycle-rebound:${c.asset_id}`,
+        title: `${c.ticker} · Cycle Rebound`,
+        subtitle: c.sector ?? c.name,
+        badge: {
+          label: `${c.rebound_prob_pct.toFixed(0)}% prob`,
+          tone: cycleReport.verdict === "VALIDATED_EDGE" ? "positive" : "neutral",
+        },
+        score: `${c.rebound_prob_pct.toFixed(0)}%`,
+        metrics: [
+          { label: "Close", value: fmt(c.price) },
+          { label: "vs 20D High", value: `${c.dd_from_20d_high_pct.toFixed(1)}%`, tone: "negative" },
+          { label: "Vol Dry-Up", value: c.volume_dryup_ratio != null ? `${c.volume_dryup_ratio.toFixed(2)}x` : "—" },
+          { label: "Prev High", value: fmt(c.prev_high), tone: "positive" },
+        ],
+        footer: c.historical.median_bounce_pct != null
+          ? `Own median bounce: +${c.historical.median_bounce_pct.toFixed(1)}% (~${c.historical.median_days_to_peak ?? "?"}d) · ${cycleReport.verdict === "VALIDATED_EDGE" ? "Validated OOS" : "Research only"}`
+          : `Model OOS AUC: ${cycleReport.oos_auc?.toFixed(3) ?? "n/a"}`,
+        chartTicker: c.ticker,
+        guidance: `Pullback drying up above 200DMA (${fmt(c.sma200)}). Watch for a reclaim above ${fmt(c.prev_high)}.`,
+        sections: [
+          {
+            title: "Wave-cycle evidence",
+            rows: [
+              { label: "Delivery %", value: c.deliv_pct != null ? `${c.deliv_pct.toFixed(0)}%` : "—" },
+              { label: "RSI(14) / RSI(2)", value: `${c.rsi14 ?? "—"} / ${c.rsi2 ?? "—"}` },
+              { label: "Model OOS AUC", value: cycleReport.oos_auc != null ? cycleReport.oos_auc.toFixed(3) : "n/a" },
+            ],
+          },
+        ],
+      });
+    }
+  }
 
   return {
     key: "top-picks",

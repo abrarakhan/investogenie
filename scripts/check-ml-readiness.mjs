@@ -62,6 +62,31 @@ try {
   console.warn(`[shadow-strategy] shadow_replay.py error: ${error?.message ?? error}`);
 }
 
+// Run multi-year Wave-Cycle & Accumulation ML model (2024-present OHLCV, read-only)
+let cycleReport = null;
+try {
+  const cycleResult = spawnSync(
+    python,
+    [
+      resolve(root, "pipelines/ml/cycle_model.py"),
+      "--database-url", process.env.DATABASE_URL,
+      "--market", market,
+    ],
+    { cwd: root, env: process.env, encoding: "utf8", timeout: 180_000 },
+  );
+  if (cycleResult.status === 0 && cycleResult.stdout.trim()) {
+    cycleReport = JSON.parse(cycleResult.stdout.trim());
+    report.cycle_model = cycleReport;
+    console.log(
+      `[cycle-model] market=${market} verdict=${cycleReport.verdict} samples=${cycleReport.samples ?? 0} oos_auc=${cycleReport.oos_auc ?? "n/a"} live=${cycleReport.live_scored_count ?? 0}`,
+    );
+  } else {
+    console.warn(`[cycle-model] cycle_model.py failed: ${cycleResult.stderr || cycleResult.stdout}`);
+  }
+} catch (error) {
+  console.warn(`[cycle-model] cycle_model.py error: ${error?.message ?? error}`);
+}
+
 let priorNotifiedAt = null;
 try {
   const existing = await workerQuery(
