@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidateAlertAllowed, newsAlertAllowed, shouldSendTradeAlert, tradeAlertAllowed, tradeAlertSignature } from "@/lib/mobileAlerts";
+import { candidateAlertAllowed, coreRotationTransitionAlert, newsAlertAllowed, shouldSendTradeAlert, tradeAlertAllowed, tradeAlertSignature } from "@/lib/mobileAlerts";
 import { DEFAULT_MOBILE_ALERT_PREFERENCES } from "@/lib/mobileAlertPreferences";
 import type { SwingLedgerTrade } from "@/lib/swingTradeLedger";
 
@@ -84,5 +84,22 @@ describe("per-user mobile alert preferences", () => {
     expect(candidateAlertAllowed(preferences, { engine: "MOMENTUM_IGNITION_V2", midway: false }, true)).toBe(false);
     expect(candidateAlertAllowed(preferences, { engine: "TREND_CONTINUATION", midway: false }, true)).toBe(false);
     expect(candidateAlertAllowed({ ...preferences, quietHoursEnabled: true }, { engine: "TACTICAL_RADAR" }, false)).toBe(false);
+  });
+
+  it("emits Core Rotation alerts only on DEPLOY_TOP_5 <-> CASH_SHIELD flips", () => {
+    const base = {
+      benchmarkTicker: "NIFTY",
+      benchmarkClose: 24500,
+      benchmarkSma50: 24627,
+      picks: [{ ticker: "THELEELA" }, { ticker: "SBC" }],
+    } as Parameters<typeof coreRotationTransitionAlert>[1];
+    expect(coreRotationTransitionAlert("IN", { ...base, regime: "DEPLOY_TOP_5" }, null)).toBeNull();
+    expect(coreRotationTransitionAlert("IN", { ...base, regime: "DEPLOY_TOP_5" }, "DEPLOY_TOP_5")).toBeNull();
+    const toCash = coreRotationTransitionAlert("IN", { ...base, regime: "CASH_SHIELD" }, "DEPLOY_TOP_5");
+    expect(toCash?.title).toContain("CASH SHIELD");
+    expect(toCash?.body).toContain("24500.00");
+    const toDeploy = coreRotationTransitionAlert("IN", { ...base, regime: "DEPLOY_TOP_5" }, "CASH_SHIELD");
+    expect(toDeploy?.title).toContain("DEPLOY TOP 5");
+    expect(toDeploy?.body).toContain("THELEELA, SBC");
   });
 });

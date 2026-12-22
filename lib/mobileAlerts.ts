@@ -11,6 +11,7 @@ import { isMarketOpenNow, zonedMarketClock } from "@/lib/market-calendar.mjs";
 import { getMobileAlertPreferences, type MobileAlertPreferences } from "@/lib/mobileAlertPreferences";
 import { getTrendContinuationCandidates, type TrendContinuationCandidate } from "@/features/trend-continuation/service";
 import { getTacticalRadar } from "@/lib/tacticalRadar";
+import { getMomentumRotationSleeve, type MomentumRotationSleeve } from "@/lib/momentumRotation";
 import { TACTICAL_BUCKET_META, type TacticalBucketKey, type TacticalRadarResult } from "@/lib/tacticalRadarTypes";
 import {
   seedMomentumBoth,
@@ -146,15 +147,49 @@ async function recordDisabledTokens(tokens: PushTokenRow[], receipts: Array<{ st
   return { sentCount, failedCount };
 }
 
+export function coreRotationTransitionAlert(
+  market: "IN" | "US",
+  rotation: Pick<MomentumRotationSleeve, "regime" | "benchmarkTicker" | "benchmarkClose" | "benchmarkSma50" | "picks">,
+  previousRegime: string | null,
+): { signature: string; title: string; body: string; pushTitle: string; pushBody: string; route: string } | null {
+  if (rotation.regime === "UNVERIFIED") return null;
+  if (previousRegime === null) return null; // seed silently on first run instead of spamming
+  if (previousRegime === rotation.regime) return null;
+  const route = `/terminal/${market.toLowerCase()}/top-picks`;
+  const benchNote = rotation.benchmarkClose !== null && rotation.benchmarkSma50 !== null
+    ? ` (${rotation.benchmarkTicker} ${rotation.benchmarkClose.toFixed(2)} vs 50DMA ${rotation.benchmarkSma50.toFixed(2)})`
+    : "";
+  if (rotation.regime === "CASH_SHIELD") {
+    return {
+      signature: `CORE_ROTATION_REGIME|${market}|CASH_SHIELD`,
+      title: `InvestoGenie: Core Rotation · CASH SHIELD (${market})`,
+      body: `Benchmark dropped below 50DMA${benchNote}. Core Top 5 rotation moved to Cash Shield.`.slice(0, 220),
+      pushTitle: `InvestoGenie: Core Rotation · Cash Shield`,
+      pushBody: `Market benchmark dropped below its 50-day average. Open Top Picks to review the Core Rotation sleeve.`,
+      route,
+    };
+  }
+  const names = rotation.picks.slice(0, 5).map((p) => p.ticker).join(", ");
+  return {
+    signature: `CORE_ROTATION_REGIME|${market}|DEPLOY_TOP_5`,
+    title: `InvestoGenie: Core Rotation · DEPLOY TOP 5 (${market})`,
+    body: `Benchmark reclaimed 50DMA${benchNote}. Active Top 5: ${names || "see Top Picks"}.`.slice(0, 220),
+    pushTitle: `InvestoGenie: Core Rotation · Active`,
+    pushBody: `Market benchmark reclaimed its 50-day average. Open Top Picks to review the active Top 5 leaders.`,
+    route,
+  };
+}
+
 interface AlertRunCache {
   strong: Map<string, Promise<StrongSwingCandidate[]>>;
   momentum: Map<string, Promise<MomentumBothResult>>;
   trend: Map<string, Promise<TrendContinuationCandidate[]>>;
   tactical: Map<string, Promise<TacticalRadarResult | null>>;
+  rotation: Map<string, Promise<MomentumRotationSleeve | null>>;
 }
 
 function createAlertRunCache(): AlertRunCache {
-  return { strong: new Map(), momentum: new Map(), trend: new Map(), tactical: new Map() };
+  return { strong: new Map(), momentum: new Map(), trend: new Map(), tactical: new Map(), rotation: new Map() };
 }
 
 function cachedByKey<T>(map: Map<string, Promise<T>>, key: string, compute: () => Promise<T>): Promise<T> {
@@ -684,6 +719,78 @@ async function dispatchTradeRecoveryAlerts(
   return { browserCreated, expoDelivered };
 }
 
+async function dispatchCoreRotationRegimeAlert(
+  userId: string,
+  tokens: PushTokenRow[],
+  market: "IN" | "US",
+  runCache: AlertRunCache,
+  preferences: MobileAlertPreferences,
+): Promise<{ alerts: number; delivered: number }> {
+  const rotation = await cachedByKey(runCache.rotation, market, () =>
+    getMomentumRotationSleeve(market).catch((error) => {
+      console.error("[mobile-alerts] core rotation fetch failed:", error);
+      return null;
+    }),
+  );
+  if (!rotation || rotation.regime === "UNVERIFIED") return { alerts: 0, delivered: 0 };
+
+  const lastRows = await workerQuery<{ signature: string }>(
+    `select signature from public.browser_notification_events
+      where user_id = $1 and market = $2 and signature like $3
+      order by created_at desc limit 1`,
+    [userId, market, `CORE_ROTATION_REGIME|${market}|%`],
+  ).catch(() => []);
+  const previousRegime = lastRows[0]?.signature?.split("|")[2] ?? null;
+
+  // Record initial baseline silently once so first deploy does not send a false transition alert.
+  if (previousRegime === null) {
+    await workerQuery(
+      `insert into public.browser_notification_events
+         (user_id,market,kind,title,body,route,signature,market_date)
+       values($1,$2,'TACTICAL_RADAR',$3,$4,$5,$6,
+         (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
+       on conflict(user_id,signature,market_date) do nothing`,
+      [
+        userId, market,
+        `Core Rotation monitoring active (${market})`,
+        `Initial regime baseline recorded as ${rotation.regime}. Alerts fire only when the benchmark crosses its 50DMA.`,
+        `/terminal/${market.toLowerCase()}/top-picks`,
+        `CORE_ROTATION_REGIME|${market}|${rotation.regime}`,
+      ],
+    ).catch(() => undefined);
+    return { alerts: 0, delivered: 0 };
+  }
+
+  const alert = coreRotationTransitionAlert(market, rotation, previousRegime);
+  if (!alert || !preferences.tacticalRadarNew) return { alerts: 0, delivered: 0 };
+
+  const inserted = await workerQuery<{ id: string }>(
+    `insert into public.browser_notification_events
+       (user_id,market,kind,title,body,route,signature,market_date)
+     values($1,$2,'TACTICAL_RADAR',$3,$4,$5,$6,
+       (now() at time zone case when $2='IN' then 'Asia/Kolkata' else 'America/New_York' end)::date)
+     on conflict(user_id,signature,market_date) do nothing
+     returning id::text`,
+    [userId, market, alert.title, alert.body, alert.route, alert.signature],
+  ).catch((error) => {
+    console.error("[mobile-alerts] failed to insert core rotation alert:", error);
+    return [];
+  });
+  if (!inserted.length) return { alerts: 0, delivered: 0 };
+
+  let delivered = 0;
+  if (tokens.length) {
+    const receipts = await sendExpoMessages(tokens, {
+      title: alert.pushTitle,
+      body: alert.pushBody,
+      screen: "top-picks",
+      market,
+    });
+    delivered = (await recordDisabledTokens(tokens, receipts)).sentCount;
+  }
+  return { alerts: 1, delivered };
+}
+
 export async function dispatchMobileTradeAlerts(markets: Array<"IN" | "US">) {
   const tokens = await workerQuery<PushTokenRow>(
     `select id,user_id,expo_push_token from public.mobile_push_tokens where enabled order by user_id,id`,
@@ -710,6 +817,9 @@ export async function dispatchMobileTradeAlerts(markets: Array<"IN" | "US">) {
       candidateEvaluated += candidateSummary.evaluated;
       candidateAlerts += candidateSummary.alerts;
       candidateDelivered += candidateSummary.delivered;
+      const rotationSummary = await dispatchCoreRotationRegimeAlert(userId, userTokens, market, runCache, preferences);
+      alerts += rotationSummary.alerts;
+      delivered += rotationSummary.delivered;
       const newsSummary = await dispatchHighImpactNewsAlerts(userId, userTokens, market, preferences);
       alerts += newsSummary.alerts;
       delivered += newsSummary.delivered;
