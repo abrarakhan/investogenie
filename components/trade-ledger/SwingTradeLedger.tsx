@@ -155,164 +155,195 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 function TradeCard({ trade, today, returns }: { trade: SwingLedgerTrade; today: string; returns: SwingTradeLedgerSummary }) {
-  const state = STATE[trade.progress.state];
-  const exitNow = trade.status === "OPEN" && trade.revisedPlan.action === "EXIT";
-  const progressWidth = Math.max(0, Math.min(100, trade.progress.targetProgressPct ?? 0));
-  const tradeReturns = returns;
-  // Open trades value the shares still held; closed trades show what the sales returned.
   const closed = trade.status === "CLOSED";
   const investedValue = trade.progress.investedValue;
   const currentValue = closed ? investedValue + trade.realizedPnlValue : trade.progress.currentValue;
+  const watch = closed ? null : (trade.riskWatch ?? buildTradeRiskWatch({
+    ticker: trade.ticker,
+    status: trade.status,
+    direction: trade.direction,
+    currency: trade.currency,
+    currentPrice: trade.currentPrice,
+    buyPrice: trade.buyPrice,
+    projectedStop: trade.projectedStop,
+    effectiveTrailingStop: trade.effectiveTrailingStop,
+    projectedTarget: trade.projectedTarget,
+    remainingQuantity: trade.remainingQuantity,
+    daysRemaining: trade.progress.daysRemaining,
+    progressState: trade.progress.state,
+    risk: trade.risk,
+    revisedPlan: trade.revisedPlan,
+  }));
+  const badgeStyle = !watch
+    ? STATE[trade.progress.state].style
+    : watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
+      ? RISK.RISK_OFF.style
+      : watch.level === "BREACHED_INTACT" || watch.level === "NEAR_STOP" || watch.level === "CAUTION"
+        ? RISK.CAUTION.style
+        : watch.level === "TARGET_HIT"
+          ? STATE.TARGET_REACHED.style
+          : watch.level === "UNVERIFIED"
+            ? STATE.NO_QUOTE.style
+            : STATE.ON_TRACK.style;
+
+  const gttPossible = trade.status === "OPEN" && trade.gttUpdateRequired && (
+    trade.currentPrice === null
+      ? false
+      : trade.direction === "SHORT"
+        ? trade.currentPrice < trade.recommendedGttStop
+        : trade.currentPrice > trade.recommendedGttStop
+  );
+
   return (
-    <article className="rounded-lg border border-white/10 bg-white/[0.025] p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><div className="flex items-center gap-2"><h3 className="text-xl font-black">{trade.ticker}</h3><span className="text-xs text-white/35">{trade.exchange}</span></div><div className="mt-1 text-sm text-white/45">{trade.strategyLabel} · bought {trade.boughtOn}</div></div>
-        <div className="flex flex-wrap justify-end gap-2">
-          <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${exitNow ? RISK.RISK_OFF.style : state.style}`}>{exitNow ? "Exit now" : state.label}</span>
-          {trade.status === "OPEN" && !exitNow && trade.risk.state !== "NORMAL" && <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${RISK[trade.risk.state].style}`}>{RISK[trade.risk.state].label}</span>}
-          {trade.status === "OPEN" && (trade.progress.recordedStopReclaim || trade.recovery?.status === "REBOUND_DETECTED" || trade.recovery?.status === "STOP_RECLAIMED") && (
-            <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-sky-200">
-              {trade.progress.recordedStopReclaim || trade.recovery?.status === "STOP_RECLAIMED" ? "Stop reclaimed" : "Rebound detected"}
-            </span>
-          )}
-          {trade.status === "OPEN" && !trade.progress.recordedStopReclaim && trade.recovery?.status === "UNVERIFIED" && (
-            <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white/65">
-              Recovery unverified
-            </span>
-          )}
+    <article className="rounded-xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
+      {/* Compact Header — single clear status badge */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-xl font-black tracking-tight">{trade.ticker}</h3>
+            <span className="text-xs text-white/35">{trade.exchange}</span>
+          </div>
+          <div className="mt-0.5 text-xs text-white/45">{trade.strategyLabel} · bought {trade.boughtOn}</div>
         </div>
+        <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${badgeStyle}`}>
+          {watch ? watch.badgeLabel : STATE[trade.progress.state].label}
+        </span>
       </div>
-      {trade.status === "OPEN" && trade.recovery && trade.recovery.status !== "NONE" && trade.recovery.headline && (
-        <div className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs ${
-          trade.recovery.status === "UNVERIFIED"
-            ? "border-white/15 bg-white/[0.04] text-white/65"
-            : "border-sky-400/35 bg-sky-500/10 text-sky-100"
-        }`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-            <span>{trade.progress.recordedStopReclaim ? "Latest recovery scan context" : trade.recovery.headline}</span>
-            {trade.recovery.sectorThrustGroup && (
-              <span className="rounded-full border border-sky-300/30 bg-sky-400/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
-                Sector Thrust: {trade.recovery.sectorThrustGroup}
+
+      {/* 4-Tile Position Snapshot */}
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <Metric label="Buy" value={price(trade.buyPrice)} />
+        <Metric
+          label={closed ? "Exit" : "Current"}
+          value={price(closed ? trade.exitPrice : trade.currentPrice)}
+          tone={(trade.progress.pnlPct ?? 0) >= 0 ? "good" : "bad"}
+        />
+        <Metric
+          label="P&L"
+          value={`${pct(trade.progress.pnlPct)}${trade.progress.pnlValue !== null ? ` (${money(trade.progress.pnlValue, trade.currency)})` : ""}`}
+          tone={(trade.progress.pnlPct ?? 0) >= 0 ? "good" : "bad"}
+        />
+        <Metric
+          label="Qty · Held"
+          value={`${trade.remainingQuantity.toLocaleString("en-IN")} · ${trade.progress.daysHeld}/${trade.expectedHoldingDays}d`}
+        />
+      </div>
+
+      {/* Single Unified Outlook & Next Steps Card (replaces duplicate banners) */}
+      {watch && <OutlookPanel trade={trade} watch={watch} />}
+
+      {/* Broker GTT prompt ONLY when the recommended stop is actually placeable */}
+      {trade.status === "OPEN" && gttPossible && <GttProtectionPanel trade={trade} />}
+      {trade.status === "OPEN" && trade.gttUpdateRequired && !gttPossible && trade.currentPrice !== null && (
+        <p className="mt-3 text-xs text-white/45">
+          GTT stop {price(trade.recommendedGttStop)} is already {trade.direction === "SHORT" ? "below" : "above"} current price {price(trade.currentPrice)} — no broker stop update needed unless price reclaims it.
+        </p>
+      )}
+
+      {/* Single Collapsed Details Drawer for secondary audit data & News/AI */}
+      <details className="mt-4 rounded-lg border border-white/10 bg-black/20">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-white/65 hover:text-white [&::-webkit-details-marker]:hidden">
+          <span>Details, News &amp; Plan History</span>
+          <span className="text-[11px] font-normal text-white/40">
+            Frozen target {price(trade.projectedTarget)} · News {trade.risk.newsAdjustment >= 0 ? "+" : ""}{trade.risk.newsAdjustment.toFixed(1)}
+          </span>
+        </summary>
+        <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
+          {trade.status === "OPEN" && trade.recovery && trade.recovery.status !== "NONE" && trade.recovery.headline && (
+            <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-sky-100">
+              <div className="font-semibold">{trade.progress.recordedStopReclaim ? "Latest recovery scan" : trade.recovery.headline}</div>
+              {trade.recovery.freshSetup.status === "QUALIFIED" && (
+                <div className="mt-1 text-emerald-200">
+                  Fresh setup: {trade.recovery.freshSetup.label}
+                  {trade.recovery.freshSetup.entry !== null ? ` · Entry ${price(trade.recovery.freshSetup.entry)}` : ""}
+                  {trade.recovery.freshSetup.stop !== null ? ` · Stop ${price(trade.recovery.freshSetup.stop)}` : ""}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Metric label="Invested" value={money(investedValue, trade.currency)} />
+            <Metric label={closed ? "Exit value" : "Current value"} value={money(currentValue, trade.currency)} tone={(currentValue ?? investedValue) >= investedValue ? "good" : "bad"} />
+            <Metric label="Frozen target" value={price(trade.projectedTarget)} tone="good" />
+            <Metric label="Initial stop" value={price(trade.projectedStop)} tone="warn" />
+            <Metric label="Effective trail" value={price(trade.effectiveTrailingStop)} />
+            <Metric label="52W high" value={price(trade.revisedPlan.high52w ?? null)} />
+            <Metric label="Days left" value={String(trade.progress.daysRemaining)} />
+            <Metric label="ROI / XIRR" value={`${pct(returns.roiPct)} / ${pct(returns.xirrPct)}`} />
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-white/45">
+            <span>Purchased {trade.quantity.toLocaleString("en-IN")}</span>
+            {trade.soldQuantity > 0 && <span>Sold {trade.soldQuantity.toLocaleString("en-IN")}</span>}
+            {trade.soldQuantity > 0 && <span className={trade.realizedPnlValue >= 0 ? "text-emerald-300" : "text-rose-300"}>Realized {money(trade.realizedPnlValue, trade.currency)}</span>}
+            {trade.firstStopBreachedAt && (
+              <span className="text-rose-300/80">
+                First breach {price(trade.firstStopBreachPrice)} vs stop {price(trade.firstStopBreachStopLevel)} ({trade.firstStopBreachSource ?? "verified"} · {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(trade.firstStopBreachedAt))} IST)
               </span>
             )}
+            {trade.scaleOutTarget !== null && <span className="text-amber-200/80">Scale-out {trade.scaleOutRemainingQuantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })} @ {price(trade.scaleOutTarget)}</span>}
+            <span>Session {trade.quoteAsOf ?? "unavailable"}</span>
+            <span>Updated {quoteTime(trade.quoteUpdatedAt, trade.market)} {trade.market === "IN" ? "IST" : "ET"}</span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-3 font-mono text-[11px] opacity-80">
-            {trade.recovery.move2dPct !== null && <span>2D {pct(trade.recovery.move2dPct)}</span>}
-            {trade.recovery.volumePace !== null && <span>20D Vol {trade.recovery.volumePace.toFixed(1)}x</span>}
-            {trade.recovery.relativeStrength20d !== null && <span>20D RS {pct(trade.recovery.relativeStrength20d)}</span>}
-          </div>
-          {trade.recovery.freshSetup.status === "QUALIFIED" && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-sky-400/20 pt-2 text-[11px]">
-              <span className="font-semibold text-emerald-200">
-                Fresh setup qualified: {trade.recovery.freshSetup.label}
-                {trade.recovery.freshSetup.entry !== null && ` · Entry ${price(trade.recovery.freshSetup.entry)}`}
-                {trade.recovery.freshSetup.stop !== null && ` · Invalidation ${price(trade.recovery.freshSetup.stop)}`}
-                {trade.recovery.freshSetup.target !== null && ` · Target ${price(trade.recovery.freshSetup.target)}`}
-              </span>
-              {trade.recovery.freshSetup.route && (
-                <a href={trade.recovery.freshSetup.route} className="font-semibold text-sky-200 underline underline-offset-2 hover:text-white">
-                  View setup
-                </a>
-              )}
-            </div>
-          )}
-          {trade.recovery.freshSetup.status === "RECENT_SIGNAL" && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-sky-400/20 pt-2 text-[11px] text-amber-200/90">
-              <span>
-                {trade.recovery.freshSetup.label}
-                {trade.recovery.freshSetup.blocker ? ` (${trade.recovery.freshSetup.blocker})` : ""}
-              </span>
-              {trade.recovery.freshSetup.route && (
-                <a href={trade.recovery.freshSetup.route} className="font-semibold text-sky-200 underline underline-offset-2 hover:text-white">
-                  Inspect scan
-                </a>
-              )}
-            </div>
-          )}
-          {trade.recovery.freshSetup.status === "BLOCKED" && trade.recovery.freshSetup.blocker && (
-            <div className="mt-2 border-t border-sky-400/20 pt-2 text-[11px] text-sky-100/75">
-              Fresh setup recheck: Not qualified — {trade.recovery.freshSetup.blocker}
-            </div>
-          )}
-        </div>
-      )}
-      {trade.status === "OPEN" && <RiskWatchBanner trade={trade} />}
-      {trade.status === "OPEN" && <RevisedPlanPanel trade={trade} />}
-      {trade.status === "OPEN" && <TradeRiskPanel trade={trade} />}
-      {trade.status === "OPEN" && <GttProtectionPanel trade={trade} />}
-      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Metric label="Buy" value={price(trade.buyPrice)} />
-        <Metric label={trade.status === "CLOSED" ? "Exit" : "Current"} value={price(trade.status === "CLOSED" ? trade.exitPrice : trade.currentPrice)} tone={(trade.progress.pnlPct ?? 0) >= 0 ? "good" : "bad"} />
-        <Metric label="Invested" value={money(investedValue, trade.currency)} />
-        <Metric label={closed ? "Exit value" : "Current value"} value={money(currentValue, trade.currency)} tone={(currentValue ?? investedValue) >= investedValue ? "good" : "bad"} />
-        <Metric label="P&L" value={pct(trade.progress.pnlPct)} tone={(trade.progress.pnlPct ?? 0) >= 0 ? "good" : "bad"} />
-        <Metric label="Held / projected" value={`${trade.progress.daysHeld} / ${trade.expectedHoldingDays} days`} />
-      </div>
-      <div className="mt-5"><div className="flex justify-between text-xs"><span className="text-white/45">Progress from buy to projected target</span><span className="font-mono text-white/70">{trade.progress.targetProgressPct === null ? "—" : `${trade.progress.targetProgressPct.toFixed(0)}%`}</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-white/8"><div className="h-full rounded-full bg-[var(--ig-accent)]" style={{ width: `${progressWidth}%` }} /></div></div>
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Metric label="Target" value={price(trade.projectedTarget)} tone="good" />
-        <Metric label="Upside to target" value={pct(trade.progress.remainingUpsidePct)} tone={(trade.progress.remainingUpsidePct ?? 0) >= 0 ? "good" : "muted"} />
-        <Metric label="Effective trail" value={price(trade.effectiveTrailingStop)} tone={trade.progress.state === "TRAIL_BREACHED" ? "bad" : "warn"} />
-        <Metric label="Days remaining" value={String(trade.progress.daysRemaining)} tone={trade.progress.daysRemaining ? "muted" : "warn"} />
-      </div>
-      {trade.progress.recordedStopReclaim && (
-        <div className="mt-4 rounded-lg border border-sky-400/30 bg-sky-500/10 p-3 text-sm text-sky-100">
-          <strong>Recorded stop reclaimed</strong>
-          <p className="mt-1">
-            {price(trade.currentPrice)} is back {trade.progress.recordedStopReclaim.short ? "below" : "above"} the recorded stop of {price(trade.progress.recordedStopReclaim.stop)}.
-            {" "}The position has improved by {price(trade.progress.recordedStopReclaim.improvementPerShare)} per share since the first recorded breach.
-            {" "}See the current risk badge for the original plan.
+          {trade.status === "OPEN" && <TradeRiskPanel trade={trade} />}
+          <p className="text-[11px] leading-relaxed text-white/35">
+            Frozen plan stays unchanged for auditing. Expected bounce/timing use up to {trade.revisedPlan.historicalSampleSize || 20} spaced prior momentum-and-volatility windows (not guaranteed outcomes). InvestoGenie does not place broker orders.
           </p>
         </div>
-      )}
-      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-white/8 pt-3 text-xs text-white/38">
-        <span>Initial stop {price(trade.projectedStop)}</span>
-        {trade.firstStopBreachedAt && (
-          <span className="text-rose-300/80">
-            First stop breach {price(trade.firstStopBreachPrice)}
-            {trade.firstStopBreachStopLevel !== null ? ` vs stop ${price(trade.firstStopBreachStopLevel)}` : ""}
-            {" "}({trade.firstStopBreachSource ?? "verified"} · {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(trade.firstStopBreachedAt))} IST)
-          </span>
-        )}
-        <span>Purchased {trade.quantity.toLocaleString("en-IN")}</span>
-        {trade.soldQuantity > 0 && <span>Sold {trade.soldQuantity.toLocaleString("en-IN")}</span>}
-        <span>Remaining {trade.remainingQuantity.toLocaleString("en-IN")}</span>
-        {trade.soldQuantity > 0 && <span className={trade.realizedPnlValue >= 0 ? "text-emerald-300" : "text-rose-300"}>Realized {money(trade.realizedPnlValue, trade.currency)}</span>}
-        {trade.strategyExitLine !== null && <span className={trade.strategyCloseExitConfirmed ? "text-rose-300" : "text-white/45"}>
-          {trade.strategyCloseExitConfirmed ? "Completed close crossed" : "Close-confirmed exit"} {trade.strategyExitLabel} {price(trade.strategyExitLine)}
-        </span>}
-        {trade.scaleOutTarget !== null && <span className="text-amber-200">
-          First scale-out {trade.scaleOutRemainingQuantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })} shares at {price(trade.scaleOutTarget)}
-        </span>}
-        <span className={(tradeReturns.roiPct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}>ROI {pct(tradeReturns.roiPct)}</span>
-        <span className={(tradeReturns.xirrPct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}>XIRR {pct(tradeReturns.xirrPct)}</span>
-        <span>Quote session {trade.quoteAsOf ?? "unavailable"}</span>
-        <span>Updated {quoteTime(trade.quoteUpdatedAt, trade.market)} {trade.market === "IN" ? "IST" : "ET"}</span>
-        {trade.notes && <span>{trade.notes}</span>}
-      </div>
-      {trade.status === "OPEN" && <details className="mt-4"><summary className="cursor-pointer text-sm font-semibold text-white/55 hover:text-white">Record partial or full sale</summary><form action={recordSwingTradeSale} className="mt-3 grid gap-3 rounded-lg border border-white/10 bg-black/25 p-3 sm:grid-cols-2 lg:grid-cols-5"><input type="hidden" name="tradeId" value={trade.id} /><input type="hidden" name="market" value={trade.market} /><Field label="Sale date"><input name="soldOn" type="date" required min={trade.boughtOn} max={today} defaultValue={today} className="field" /></Field><Field label={`Quantity (max ${trade.remainingQuantity.toLocaleString("en-IN")})`}><input name="soldQuantity" type="number" min="0.000001" max={trade.remainingQuantity} step="any" required defaultValue={trade.remainingQuantity} className="field" /></Field><Field label="Sale price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={trade.currentPrice ?? ""} className="field" /></Field><Field label="Reason"><select name="saleReason" className="field bg-[#090c12]"><option>Partial profit booking</option><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field><PendingSubmit pendingLabel="Recording…" className="h-11 self-end rounded-lg border border-white/15 bg-white/8 text-sm font-semibold hover:bg-white/12">Record sale</PendingSubmit></form></details>}
-      {trade.exits.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold text-white/45 hover:text-white">Sale history · {trade.exits.length}</summary><div className="mt-2 divide-y divide-white/8 rounded-lg border border-white/8 bg-black/20 px-3">{trade.exits.map((exit) => <div key={exit.id} className="py-3 text-xs"><div className="grid gap-1 sm:grid-cols-5 sm:items-center"><span>{exit.soldOn}</span><span>{exit.quantity.toLocaleString("en-IN")} shares</span><span>@ {price(exit.exitPrice)}</span><span className={exit.realizedPnlValue >= 0 ? "text-emerald-300" : "text-rose-300"}>{money(exit.realizedPnlValue, trade.currency)}</span><span className="text-white/40">{exit.reason ?? "Sale"}</span><details className="sm:col-span-5"><summary className="min-h-9 cursor-pointer list-none rounded-lg px-2 py-2 font-semibold text-[var(--ig-accent)] hover:bg-white/5 [&::-webkit-details-marker]:hidden">Edit sale</summary><form action={updateSwingTradeSale} className="mt-2 grid gap-3 rounded-lg border border-white/10 bg-black/30 p-3 sm:grid-cols-2 lg:grid-cols-5"><input type="hidden" name="tradeId" value={trade.id} /><input type="hidden" name="saleId" value={exit.id} /><input type="hidden" name="market" value={trade.market} /><Field label="Sale date"><input name="soldOn" type="date" required min={trade.boughtOn} max={today} defaultValue={exit.soldOn} className="field" /></Field><Field label={`Quantity (max ${(trade.remainingQuantity + exit.quantity).toLocaleString("en-IN")})`}><input name="soldQuantity" type="number" min="0.000001" max={trade.remainingQuantity + exit.quantity} step="any" required defaultValue={exit.quantity} className="field" /></Field><Field label="Sale price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={exit.exitPrice} className="field" /></Field><Field label="Reason"><select name="saleReason" defaultValue={exit.reason ?? "Manual exit"} className="field bg-[#090c12]"><option>Partial profit booking</option><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field><PendingSubmit className="h-11 self-end rounded-lg border border-[var(--ig-accent)]/40 bg-[var(--ig-accent)]/10 px-4 font-semibold text-[var(--ig-accent)] hover:bg-[var(--ig-accent)]/15">Save sale</PendingSubmit></form></details></div></div>)}</div></details>}
-      <div className="mt-3 border-t border-white/5 pt-2">
-        <details>
-          <summary className="min-h-10 cursor-pointer list-none rounded-lg px-3 py-2.5 text-sm font-semibold text-white/55 hover:bg-white/5 hover:text-white [&::-webkit-details-marker]:hidden">Edit trade</summary>
-          <form action={updateSwingTrade} className="mt-2 grid gap-3 rounded-lg border border-white/10 bg-black/25 p-3 sm:grid-cols-2 lg:grid-cols-4">
-            <input type="hidden" name="tradeId" value={trade.id} />
-            <input type="hidden" name="market" value={trade.market} />
-            <Field label="Purchase date"><input name="boughtOn" type="date" required max={today} defaultValue={trade.boughtOn} className="field" /></Field>
-            <Field label="Buy price"><input name="buyPrice" type="number" min="0.000001" step="any" required defaultValue={trade.buyPrice} className="field" /></Field>
-            <Field label="Original quantity"><input name="quantity" type="number" min={Math.max(0.000001, trade.soldQuantity)} step="any" required defaultValue={trade.quantity} className="field" /></Field>
-            {trade.status === "CLOSED" && trade.exits.length === 0 && <>
-              <Field label="Exit date"><input name="closedOn" type="date" required min={trade.boughtOn} max={today} defaultValue={trade.closedOn ?? ""} className="field" /></Field>
-              <Field label="Exit price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={trade.exitPrice ?? ""} className="field" /></Field>
-              <Field label="Exit reason"><select name="closeReason" defaultValue={trade.closeReason ?? "Manual exit"} className="field bg-[#090c12]"><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field>
-            </>}
-            <Field label="Notes"><input name="notes" maxLength={500} defaultValue={trade.notes ?? ""} className="field" /></Field>
-            <PendingSubmit className="h-11 self-end rounded-lg border border-[var(--ig-accent)]/40 bg-[var(--ig-accent)]/10 px-4 text-sm font-semibold text-[var(--ig-accent)] hover:bg-[var(--ig-accent)]/15">Save changes</PendingSubmit>
-          </form>
-        </details>
-        <DeleteTradeButton tradeId={trade.id} market={trade.market} ticker={trade.ticker} />
+      </details>
+
+      {/* Actions Row */}
+      <div className="mt-3 space-y-2 border-t border-white/8 pt-3">
+        {trade.status === "OPEN" && <details><summary className="cursor-pointer text-xs font-semibold text-[var(--ig-accent)] hover:text-white">Record partial or full sale</summary><form action={recordSwingTradeSale} className="mt-3 grid gap-3 rounded-lg border border-white/10 bg-black/25 p-3 sm:grid-cols-2 lg:grid-cols-5"><input type="hidden" name="tradeId" value={trade.id} /><input type="hidden" name="market" value={trade.market} /><Field label="Sale date"><input name="soldOn" type="date" required min={trade.boughtOn} max={today} defaultValue={today} className="field" /></Field><Field label={`Quantity (max ${trade.remainingQuantity.toLocaleString("en-IN")})`}><input name="soldQuantity" type="number" min="0.000001" max={trade.remainingQuantity} step="any" required defaultValue={trade.remainingQuantity} className="field" /></Field><Field label="Sale price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={trade.currentPrice ?? ""} className="field" /></Field><Field label="Reason"><select name="saleReason" className="field bg-[#090c12]"><option>Partial profit booking</option><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field><PendingSubmit pendingLabel="Recording…" className="h-11 self-end rounded-lg border border-white/15 bg-white/8 text-sm font-semibold hover:bg-white/12">Record sale</PendingSubmit></form></details>}
+        {trade.exits.length > 0 && <details><summary className="cursor-pointer text-xs font-semibold text-white/45 hover:text-white">Sale history · {trade.exits.length}</summary><div className="mt-2 divide-y divide-white/8 rounded-lg border border-white/8 bg-black/20 px-3">{trade.exits.map((exit) => <div key={exit.id} className="py-3 text-xs"><div className="grid gap-1 sm:grid-cols-5 sm:items-center"><span>{exit.soldOn}</span><span>{exit.quantity.toLocaleString("en-IN")} shares</span><span>@ {price(exit.exitPrice)}</span><span className={exit.realizedPnlValue >= 0 ? "text-emerald-300" : "text-rose-300"}>{money(exit.realizedPnlValue, trade.currency)}</span><span className="text-white/40">{exit.reason ?? "Sale"}</span><details className="sm:col-span-5"><summary className="min-h-9 cursor-pointer list-none rounded-lg px-2 py-2 font-semibold text-[var(--ig-accent)] hover:bg-white/5 [&::-webkit-details-marker]:hidden">Edit sale</summary><form action={updateSwingTradeSale} className="mt-2 grid gap-3 rounded-lg border border-white/10 bg-black/30 p-3 sm:grid-cols-2 lg:grid-cols-5"><input type="hidden" name="tradeId" value={trade.id} /><input type="hidden" name="saleId" value={exit.id} /><input type="hidden" name="market" value={trade.market} /><Field label="Sale date"><input name="soldOn" type="date" required min={trade.boughtOn} max={today} defaultValue={exit.soldOn} className="field" /></Field><Field label={`Quantity (max ${(trade.remainingQuantity + exit.quantity).toLocaleString("en-IN")})`}><input name="soldQuantity" type="number" min="0.000001" max={trade.remainingQuantity + exit.quantity} step="any" required defaultValue={exit.quantity} className="field" /></Field><Field label="Sale price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={exit.exitPrice} className="field" /></Field><Field label="Reason"><select name="saleReason" defaultValue={exit.reason ?? "Manual exit"} className="field bg-[#090c12]"><option>Partial profit booking</option><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field><PendingSubmit className="h-11 self-end rounded-lg border border-[var(--ig-accent)]/40 bg-[var(--ig-accent)]/10 px-4 font-semibold text-[var(--ig-accent)] hover:bg-[var(--ig-accent)]/15">Save sale</PendingSubmit></form></details></div></div>)}</div></details>}
+        <div className="flex flex-wrap items-center gap-4">
+          <details>
+            <summary className="cursor-pointer list-none text-xs font-semibold text-white/55 hover:text-white [&::-webkit-details-marker]:hidden">Edit trade</summary>
+            <form action={updateSwingTrade} className="mt-2 grid gap-3 rounded-lg border border-white/10 bg-black/25 p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <input type="hidden" name="tradeId" value={trade.id} />
+              <input type="hidden" name="market" value={trade.market} />
+              <Field label="Purchase date"><input name="boughtOn" type="date" required max={today} defaultValue={trade.boughtOn} className="field" /></Field>
+              <Field label="Buy price"><input name="buyPrice" type="number" min="0.000001" step="any" required defaultValue={trade.buyPrice} className="field" /></Field>
+              <Field label="Original quantity"><input name="quantity" type="number" min={Math.max(0.000001, trade.soldQuantity)} step="any" required defaultValue={trade.quantity} className="field" /></Field>
+              {trade.status === "CLOSED" && trade.exits.length === 0 && <>
+                <Field label="Exit date"><input name="closedOn" type="date" required min={trade.boughtOn} max={today} defaultValue={trade.closedOn ?? ""} className="field" /></Field>
+                <Field label="Exit price"><input name="exitPrice" type="number" min="0.000001" step="any" required defaultValue={trade.exitPrice ?? ""} className="field" /></Field>
+                <Field label="Exit reason"><select name="closeReason" defaultValue={trade.closeReason ?? "Manual exit"} className="field bg-[#090c12]"><option>Target reached</option><option>Trailing stop</option><option>Stop loss</option><option>Holding window expired</option><option>Manual exit</option></select></Field>
+              </>}
+              <Field label="Notes"><input name="notes" maxLength={500} defaultValue={trade.notes ?? ""} className="field" /></Field>
+              <PendingSubmit className="h-11 self-end rounded-lg border border-[var(--ig-accent)]/40 bg-[var(--ig-accent)]/10 px-4 text-sm font-semibold text-[var(--ig-accent)] hover:bg-[var(--ig-accent)]/15">Save changes</PendingSubmit>
+            </form>
+          </details>
+          <DeleteTradeButton tradeId={trade.id} market={trade.market} ticker={trade.ticker} />
+        </div>
       </div>
     </article>
+  );
+}
+
+function OutlookPanel({ trade, watch }: { trade: SwingLedgerTrade; watch: NonNullable<SwingLedgerTrade["riskWatch"]> }) {
+  const tone = watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
+    ? "border-rose-500/35 bg-rose-500/[0.08] text-rose-100"
+    : watch.level === "BREACHED_INTACT" || watch.level === "NEAR_STOP" || watch.level === "CAUTION"
+      ? "border-amber-400/35 bg-amber-500/[0.07] text-amber-100"
+      : watch.level === "TARGET_HIT"
+        ? "border-cyan-400/35 bg-cyan-500/[0.07] text-cyan-100"
+        : watch.level === "UNVERIFIED"
+          ? "border-white/15 bg-white/[0.04] text-white/75"
+          : "border-emerald-400/30 bg-emerald-500/[0.06] text-emerald-100";
+  return (
+    <div className={`mt-4 rounded-lg border p-3.5 sm:p-4 ${tone}`}>
+      <div className="text-sm font-bold leading-snug">{watch.headline}</div>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Metric label="Expected bounce" value={watch.expectedTargetText ?? price(trade.projectedTarget)} tone="good" />
+        <Metric label="Typical timing" value={watch.expectedTimingText ?? "—"} />
+        <Metric label="Downside watch" value={watch.downsideWatchText ?? price(watch.stopLevel)} tone="warn" />
+        <Metric label="Trend · News" value={watch.healthSummaryText ?? "—"} tone={watch.trendIntact ? "good" : "bad"} />
+      </div>
+      <div className="mt-3 space-y-1.5 text-xs leading-relaxed">
+        <p className="font-semibold opacity-95">{watch.requiredAction}</p>
+        {watch.holdPath && <p className="opacity-85">{watch.holdPath}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -349,139 +380,6 @@ function GttProtectionPanel({ trade }: { trade: SwingLedgerTrade }) {
       Update the order in ICICI Direct first, then confirm here. InvestoGenie does not place or modify broker orders. Gaps, circuits, slippage, and exchange restrictions can still prevent execution at the trigger.
     </p>
   </div>;
-}
-
-function RiskWatchBanner({ trade }: { trade: SwingLedgerTrade }) {
-  const watch = trade.riskWatch ?? buildTradeRiskWatch({
-    ticker: trade.ticker,
-    status: trade.status,
-    direction: trade.direction,
-    currency: trade.currency,
-    currentPrice: trade.currentPrice,
-    projectedStop: trade.projectedStop,
-    effectiveTrailingStop: trade.effectiveTrailingStop,
-    projectedTarget: trade.projectedTarget,
-    remainingQuantity: trade.remainingQuantity,
-    progressState: trade.progress.state,
-    risk: trade.risk,
-    revisedPlan: trade.revisedPlan,
-  });
-  if (!watch) return null;
-  const tone = watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
-    ? "border-rose-500/35 bg-rose-500/[0.10] text-rose-100"
-    : watch.level === "NEAR_STOP" || watch.level === "CAUTION"
-      ? "border-amber-400/35 bg-amber-500/[0.08] text-amber-100"
-      : watch.level === "TARGET_HIT"
-        ? "border-cyan-400/35 bg-cyan-500/[0.08] text-cyan-100"
-        : watch.level === "UNVERIFIED"
-          ? "border-white/15 bg-white/[0.04] text-white/75"
-          : "border-emerald-400/30 bg-emerald-500/[0.06] text-emerald-100";
-  const badgeTone = watch.level === "BREACHED" || watch.level === "ACTION_REQUIRED"
-    ? "border-rose-400/45 bg-rose-500/20 text-rose-100"
-    : watch.level === "NEAR_STOP" || watch.level === "CAUTION"
-      ? "border-amber-300/45 bg-amber-400/15 text-amber-100"
-      : watch.level === "TARGET_HIT"
-        ? "border-cyan-300/45 bg-cyan-400/15 text-cyan-100"
-        : watch.level === "UNVERIFIED"
-          ? "border-white/25 bg-white/10 text-white/70"
-          : "border-emerald-300/40 bg-emerald-400/15 text-emerald-100";
-  return (
-    <div className={`mt-4 rounded-lg border px-4 py-3 ${tone}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">Risk watch · auto-monitored</span>
-        <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeTone}`}>
-          {watch.badgeLabel}
-        </span>
-      </div>
-      <div className="mt-1.5 text-sm font-bold">{watch.headline}</div>
-      <p className="mt-1 text-xs leading-relaxed opacity-90">{watch.requiredAction}</p>
-    </div>
-  );
-}
-
-function RevisedPlanPanel({ trade }: { trade: SwingLedgerTrade }) {
-  const plan = trade.revisedPlan;
-  const exitNow = plan.action === "EXIT";
-  const actionCopy = exitNow
-    ? `Exit the remaining ${trade.remainingQuantity.toLocaleString("en-IN")} shares at the next executable market price. Do not wait for the frozen target.`
-    : plan.action === "PROTECT_RECOVERY" && (trade.currentPrice ?? 0) > trade.buyPrice
-      ? `Manage the remaining ${trade.remainingQuantity.toLocaleString("en-IN")} shares on the revised plan: protect at ${price(plan.protectiveStop)} and use the volatility and past-movement targets as exit references.`
-      : plan.action === "PROTECT_RECOVERY"
-      ? `The original stop was missed. If you continue holding, use ${price(plan.protectiveStop)} as protection and treat the recovery objectives as exit references, not a restored trade setup.`
-      : plan.action === "PROTECT_PROFIT"
-        ? `Protect the gain on the remaining ${trade.remainingQuantity.toLocaleString("en-IN")} shares at ${price(plan.protectiveStop)}; there is no approved higher target yet.`
-        : plan.action === "EXTEND_RUNNER"
-          ? `Hold the remaining ${trade.remainingQuantity.toLocaleString("en-IN")} shares toward ${price(plan.revisedTarget)}, with ${price(plan.protectiveStop)} as the controlling exit.`
-          : `Continue with the frozen plan: target ${price(plan.revisedTarget)} and exit protection at ${price(plan.protectiveStop)}.`;
-  const tone = plan.action === "EXIT"
-    ? "border-rose-500/30 bg-rose-500/[0.08] text-rose-200"
-    : plan.action === "PROTECT_RECOVERY" || plan.action === "PROTECT_PROFIT"
-      ? "border-amber-500/25 bg-amber-500/[0.06] text-amber-200"
-      : plan.action === "EXTEND_RUNNER"
-        ? "border-cyan-400/25 bg-cyan-400/[0.06] text-cyan-200"
-        : "border-white/10 bg-white/[0.025] text-white/75";
-  return (
-    <div className={`mt-4 rounded-lg border p-4 ${tone}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-60">Live revised plan</div>
-          <h4 className="mt-1 text-sm font-bold">{plan.label}</h4>
-        </div>
-        {plan.originalPlanBreached && <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-100">Held through original stop</span>}
-      </div>
-      <div className={`mt-3 rounded-lg border px-3 py-3 ${exitNow ? "border-rose-400/35 bg-rose-500/10" : "border-current/15 bg-black/20"}`}>
-        <div className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-60">Action now</div>
-        <p className="mt-1 text-sm font-bold leading-relaxed">{actionCopy}</p>
-        {exitNow && <p className="mt-1 text-xs text-white/55">This is an exit instruction for the current swing trade, not a prediction that the stock cannot rise further.</p>}
-      </div>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Metric label={exitNow ? "Old target · reference only" : "Frozen target"} value={price(trade.projectedTarget)} tone="muted" />
-        <Metric label={plan.action === "PROTECT_RECOVERY" ? "Volatility target" : "Revised objective"} value={price(plan.revisedTarget)} tone={plan.revisedTarget ? "good" : "muted"} />
-        <Metric label={exitNow ? "Old stop · no longer actionable" : "Protect at"} value={exitNow ? "—" : price(plan.protectiveStop)} tone={exitNow ? "muted" : "warn"} />
-        <Metric label="Upside left" value={pct(plan.remainingUpsidePct)} tone={(plan.remainingUpsidePct ?? 0) > 0 ? "good" : "muted"} />
-      </div>
-      {plan.action !== "UNAVAILABLE" && (plan.historicalTarget !== null || plan.high52w !== null) && (
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Metric
-            label={`Past-path peak · ${plan.historicalSampleSize || 0} analogues`}
-            value={
-              plan.historicalMedianTarget && plan.historicalTarget && plan.historicalMedianTarget !== plan.historicalTarget
-                ? `${price(plan.historicalMedianTarget)} – ${price(plan.historicalTarget)}`
-                : price(plan.historicalTarget ?? plan.historicalMedianTarget ?? null)
-            }
-            tone={plan.historicalTarget || plan.historicalMedianTarget ? "good" : "muted"}
-          />
-          <Metric
-            label="Est. days to peak"
-            value={plan.historicalDaysToPeak !== null && plan.historicalDaysToPeak !== undefined ? `~${plan.historicalDaysToPeak} sessions` : "—"}
-            tone="muted"
-          />
-          <Metric
-            label="Typical pullback"
-            value={
-              plan.historicalTypicalPullbackPct !== null && plan.historicalTypicalPullbackPct !== undefined
-                ? `${plan.historicalTypicalPullbackPct.toFixed(1)}%${plan.historicalTypicalPullbackPrice ? ` (${price(plan.historicalTypicalPullbackPrice)})` : ""}`
-                : "—"
-            }
-            tone="warn"
-          />
-          <Metric
-            label="52W high · 6M trend"
-            value={
-              plan.high52w !== null && plan.high52w !== undefined
-                ? `${price(plan.high52w)}${plan.sixMonthReturnPct !== null && plan.sixMonthReturnPct !== undefined ? ` · ${plan.sixMonthReturnPct >= 0 ? "+" : ""}${plan.sixMonthReturnPct.toFixed(0)}%` : ""}`
-                : "—"
-            }
-            tone={(plan.sixMonthReturnPct ?? 0) >= 0 ? "good" : "muted"}
-          />
-        </div>
-      )}
-      <ul className="mt-3 space-y-1 text-xs leading-relaxed text-white/65">
-        {plan.reasons.map((reason) => <li key={reason}>• {reason}</li>)}
-      </ul>
-      <p className="mt-3 text-[11px] text-white/35">The frozen entry plan remains unchanged. Revised objectives are advisory guidance for the remaining quantity, not guaranteed prices or automatic broker orders.{plan.historicalTarget ? ` Historical path metrics use up to ${plan.historicalSampleSize || 20} spaced prior momentum-and-volatility windows over ${plan.historicalHorizon} sessions (median to 60th-percentile intraday peak MFE, not a guaranteed exit${plan.historicalEndReturnPct !== null && plan.historicalEndReturnPct !== undefined ? `; median window-end return ${plan.historicalEndReturnPct >= 0 ? "+" : ""}${plan.historicalEndReturnPct.toFixed(1)}%` : ""}).` : ""}</p>
-    </div>
-  );
 }
 
 function TradeRiskPanel({ trade }: { trade: SwingLedgerTrade }) {

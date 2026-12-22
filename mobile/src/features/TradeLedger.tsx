@@ -107,23 +107,23 @@ export default function TradeLedger({ market }: { market: Market }) {
           )}
         </View>
       )}
-      {item.status === "OPEN" && item.riskWatch && (
+      {item.status === "OPEN" && item.riskWatch ? (
         <View style={[
           styles.recoveryBox,
           item.riskWatch.level === "BREACHED" || item.riskWatch.level === "ACTION_REQUIRED"
             ? styles.riskBreached
-            : item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
+            : item.riskWatch.level === "BREACHED_INTACT" || item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
               ? styles.riskCaution
               : item.riskWatch.level === "UNVERIFIED"
                 ? styles.recoveryUnverified
                 : styles.riskSafe,
         ]}>
           <View style={styles.rowBetween}>
-            <Text style={styles.riskWatchLabel}>RISK WATCH · AUTO</Text>
+            <Text style={styles.riskWatchLabel}>OUTLOOK &amp; RISK</Text>
             <Text style={
               item.riskWatch.level === "BREACHED" || item.riskWatch.level === "ACTION_REQUIRED"
                 ? styles.badValue
-                : item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
+                : item.riskWatch.level === "BREACHED_INTACT" || item.riskWatch.level === "NEAR_STOP" || item.riskWatch.level === "CAUTION"
                   ? styles.warningValue
                   : styles.goodValue
             }>
@@ -131,27 +131,18 @@ export default function TradeLedger({ market }: { market: Market }) {
             </Text>
           </View>
           <Text style={styles.recoveryHeadline}>{item.riskWatch.headline}</Text>
+          <View style={styles.metricRow}>
+            <Metric label="BOUNCE ZONE" value={item.riskWatch.expectedTargetText ?? money(item.projectedTarget, market)} positive />
+            <Metric label="TIMING" value={item.riskWatch.expectedTimingText ?? "--"} />
+          </View>
+          <View style={styles.metricRow}>
+            <Metric label="DOWNSIDE FLOOR" value={item.riskWatch.downsideWatchText ?? "--"} />
+            <Metric label="TREND · NEWS" value={item.riskWatch.healthSummaryText ?? "--"} positive={item.riskWatch.trendIntact} negative={item.riskWatch.trendIntact === false} />
+          </View>
           <Text style={styles.recoveryMeta}>{item.riskWatch.requiredAction}</Text>
+          {!!item.riskWatch.holdPath && <Text style={styles.recoveryMeta}>{item.riskWatch.holdPath}</Text>}
         </View>
-      )}
-      {item.status === "OPEN" && <View style={styles.revisedPlan}>
-        <View style={styles.rowBetween}><Text style={styles.revisedPlanTitle}>LIVE REVISED PLAN</Text><Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : item.revisedPlan.action === "EXTEND_RUNNER" ? styles.goodValue : styles.warningValue}>{item.revisedPlan.label.toUpperCase()}</Text></View>
-        <Text style={item.revisedPlan.action === "EXIT" ? styles.badValue : styles.evidenceTitle}>{item.revisedPlan.action === "EXIT" ? `ACTION NOW: Exit the remaining ${item.remainingQuantity} shares at the next executable market price. Do not wait for the old target.` : item.revisedPlan.action === "EXTEND_RUNNER" ? `ACTION NOW: Hold toward ${item.revisedPlan.revisedTarget === null ? "--" : money(item.revisedPlan.revisedTarget, market)} while protecting at ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}.` : item.revisedPlan.action === "PROTECT_RECOVERY" ? `ACTION NOW: Hold only above ${item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)}; exit the remaining shares if that level trades.` : `ACTION NOW: Follow the displayed target and protection level for the remaining ${item.remainingQuantity} shares.`}</Text>
-        <View style={styles.metricRow}><Metric label="REVISED TARGET" value={item.revisedPlan.revisedTarget === null ? "--" : money(item.revisedPlan.revisedTarget, market)} positive={item.revisedPlan.revisedTarget !== null} /><Metric label={item.revisedPlan.action === "EXIT" ? "OLD STOP" : "PROTECT AT"} value={item.revisedPlan.action === "EXIT" || item.revisedPlan.protectiveStop === null ? "--" : money(item.revisedPlan.protectiveStop, market)} /><Metric label="UPSIDE LEFT" value={pct(item.revisedPlan.remainingUpsidePct)} positive={(item.revisedPlan.remainingUpsidePct ?? 0) > 0} /></View>
-        {item.revisedPlan.action !== "UNAVAILABLE" && (item.revisedPlan.historicalTarget !== null && item.revisedPlan.historicalTarget !== undefined) && (
-          <Text style={styles.recoveryMeta}>
-            {[
-              `Past-path peak: ${item.revisedPlan.historicalMedianTarget ? `${money(item.revisedPlan.historicalMedianTarget, market)}–` : ""}${money(item.revisedPlan.historicalTarget, market)}`,
-              item.revisedPlan.historicalDaysToPeak ? `~${item.revisedPlan.historicalDaysToPeak}d to peak` : null,
-              item.revisedPlan.historicalTypicalPullbackPct !== null && item.revisedPlan.historicalTypicalPullbackPct !== undefined
-                ? `dip ${item.revisedPlan.historicalTypicalPullbackPct.toFixed(1)}%`
-                : null,
-              item.revisedPlan.high52w ? `52W ${money(item.revisedPlan.high52w, market)}` : null,
-            ].filter(Boolean).join(" · ")}
-          </Text>
-        )}
-        <Text style={styles.cardFoot}>{item.revisedPlan.reasons[0]}</Text>
-      </View>}
+      ) : null}
       <Text style={styles.cardFoot}>{item.remainingQuantity} remaining · {item.progress.daysHeld} held / {item.progress.daysRemaining} left · {item.risk.recommendation.replaceAll("_", " ")}</Text>
       {!!item.firstStopBreachedAt && (
         <Text style={styles.breachFoot}>

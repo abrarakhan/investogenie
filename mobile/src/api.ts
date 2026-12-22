@@ -90,12 +90,18 @@ export interface LedgerTrade {
   };
   risk: { state: string; recommendation: string; reasons: string[] };
   riskWatch?: {
-    level: "BREACHED" | "NEAR_STOP" | "TARGET_HIT" | "ACTION_REQUIRED" | "CAUTION" | "UNVERIFIED" | "SAFE";
+    level: "BREACHED" | "BREACHED_INTACT" | "NEAR_STOP" | "TARGET_HIT" | "ACTION_REQUIRED" | "CAUTION" | "UNVERIFIED" | "SAFE";
     badgeLabel: string;
     stopLevel: number | null;
     distanceToStopPct: number | null;
     headline: string;
     requiredAction: string;
+    holdPath?: string | null;
+    trendIntact?: boolean;
+    expectedTargetText?: string | null;
+    expectedTimingText?: string | null;
+    downsideWatchText?: string | null;
+    healthSummaryText?: string | null;
   } | null;
   revisedPlan: {
     action: "FOLLOW_ORIGINAL" | "EXTEND_RUNNER" | "PROTECT_PROFIT" | "PROTECT_RECOVERY" | "EXIT" | "UNAVAILABLE";
