@@ -1,6 +1,6 @@
 import "server-only";
 import { getTacticalRadar } from "@/lib/tacticalRadar";
-import { getMomentumRotationSleeve } from "@/lib/momentumRotation";
+import { getMomentumRotationSleeve, type MomentumRotationSleeve } from "@/lib/momentumRotation";
 import { getStrongSwingCandidates } from "@/features/strong-swing/service";
 import { getUserSwingSettings } from "@/lib/settings";
 import { getCappedEntries, type CappedEntry } from "@/lib/cappedEntry";
@@ -71,6 +71,7 @@ export interface TopPicksResult {
     breadthPct: number | null;
   };
   picks: TopPickItem[];
+  coreSleeve: MomentumRotationSleeve | null;
   counts: {
     snapbacks: number;
     coiledPullbacks: number;
@@ -344,47 +345,8 @@ async function computeTopPicks(market: MarketId, userId: string): Promise<TopPic
     }
   }
 
-  const corePicks: TopPickItem[] = [];
-  if (rotation && rotation.regime === "DEPLOY_TOP_5") {
-    for (const p of rotation.picks.slice(0, 3)) {
-      corePicks.push({
-        assetId: p.assetId,
-        ticker: p.ticker,
-        name: p.name,
-        exchange: p.exchange,
-        sector: p.sector,
-        category: "CORE_LEADER",
-        categoryLabel: "Core Bi-Weekly Leader",
-        badgeTone: "amber",
-        score: Math.min(95, Math.round(65 + p.riskAdjScore * 2)),
-        price: p.price,
-        changePct: null,
-        entryPrice: null,
-        stopLoss: null,
-        stopRiskPct: null,
-        targetPrice: null,
-        exitRule: "Review every 10 trading sessions (or exit to cash if index < 50DMA)",
-        holdingHorizon: "Bi-weekly rotation",
-        headline: "Top-5 liquid leader with smooth gains and low volatility — a candidate for periodic rotation.",
-        whyPicked: [
-          `Smooth, steady trend: gained +${p.return60dPct.toFixed(1)}% over the last 60 sessions with low daily swings (${p.volatility20dPct.toFixed(2)}% daily volatility).`,
-          `Not chasing a spike: trading +${p.distanceSma20Pct.toFixed(1)}% from its 20-day average (well within the 15% safety cap).`,
-          `Low maintenance: equal-weight (${p.targetWeightPct.toFixed(0)}% of core sleeve), reviewed once every 2 weeks while ${benchTicker} stays above its 50-day average.`,
-        ],
-        riskWatch: `Rotation becomes watch-only if ${benchTicker} drops below its 50-day average (${benchSma50?.toFixed(2) ?? "--"}).`,
-        metrics: {
-          return5d: null,
-          return20d: null,
-          distanceSma20Pct: p.distanceSma20Pct,
-          distanceSma200Pct: null,
-          volumeRatio: null,
-        },
-      });
-    }
-  }
-
-  const pools = [coiledPicks, snapbackPicks, strongPicks, corePicks];
-  const scan = market === "IN" ? pools.flat().filter((pick) => pick.category !== "CORE_LEADER") : [];
+  const pools = [snapbackPicks, coiledPicks, strongPicks];
+  const scan = market === "IN" ? pools.flat() : [];
   const levels = scan.length
     ? await getCappedEntries(market, scan.map((pick) => ({
       assetId: pick.assetId,
@@ -428,11 +390,12 @@ async function computeTopPicks(market: MarketId, userId: string): Promise<TopPic
       breadthPct,
     },
     picks,
+    coreSleeve: rotation,
     counts: {
       snapbacks: snapbackPicks.length,
       coiledPullbacks: coiledPicks.length,
       strongSwing: strongPicks.length,
-      coreLeaders: corePicks.length,
+      coreLeaders: rotation?.regime === "DEPLOY_TOP_5" ? rotation.picks.length : 0,
     },
   };
 }

@@ -1452,6 +1452,31 @@ async function topPicksScreen(market: MobileMarket, _params: URLSearchParams, us
     ],
   }));
 
+  if (data.coreSleeve?.regime === "DEPLOY_TOP_5" && data.coreSleeve.picks.length > 0) {
+    for (const p of data.coreSleeve.picks) {
+      cards.push({
+        id: `core-rotation:${p.assetId}`,
+        title: `${p.ticker} · Core Leader`,
+        subtitle: `${p.name}${p.sector ? ` · ${p.sector}` : ""}`,
+        badge: {
+          label: `${p.targetWeightPct.toFixed(0)}% weight`,
+          tone: "warning",
+        },
+        score: `${p.riskAdjScore.toFixed(1)}`,
+        metrics: [
+          { label: "Close", value: fmt(p.price) },
+          { label: "60D Return", value: `+${p.return60dPct.toFixed(1)}%`, tone: "positive" },
+          { label: "20D Vol", value: `${p.volatility20dPct.toFixed(2)}%` },
+          { label: "vs 20DMA", value: `${p.distanceSma20Pct >= 0 ? "+" : ""}${p.distanceSma20Pct.toFixed(1)}%` },
+        ],
+        footer: `Bi-weekly review · ${data.coreSleeve.benchmarkTicker} above 50DMA`,
+        chartTicker: p.ticker,
+        guidance: "Top-5 smooth Stage-2 leader — reviewed every 10 trading sessions while index stays above 50DMA.",
+        sections: [],
+      });
+    }
+  }
+
   if (cycleReport && cycleReport.candidates.length > 0) {
     for (const c of cycleReport.candidates.slice(0, 5)) {
       cards.push({

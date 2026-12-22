@@ -225,6 +225,77 @@ export default async function TopPicksPage({
           </div>
         )}
 
+        {/* Proven Core Sleeve: Bi-Weekly Risk-Adjusted Momentum Rotation */}
+        {data.coreSleeve && (
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-amber-300/80">
+                  Core Rotation Sleeve · Bi-Weekly Rebalance (Always Visible)
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-white">
+                  Top 5 Smooth Stage-2 Leaders
+                </h2>
+                <p className="mt-1 text-xs text-white/55">
+                  Equal-weight (20% each) · reviewed every 10 trading sessions while {data.coreSleeve.benchmarkTicker} stays above its 50-day average
+                  {data.coreSleeve.benchmarkClose !== null && data.coreSleeve.benchmarkSma50 !== null
+                    ? ` (${data.coreSleeve.benchmarkClose.toFixed(2)} vs 50DMA ${data.coreSleeve.benchmarkSma50.toFixed(2)})`
+                    : ""}.
+                </p>
+              </div>
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                  data.coreSleeve.regime === "DEPLOY_TOP_5"
+                    ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                    : "border-rose-400/40 bg-rose-500/15 text-rose-200"
+                }`}
+              >
+                {data.coreSleeve.regime === "DEPLOY_TOP_5" ? "DEPLOY TOP 5" : data.coreSleeve.regime === "CASH_SHIELD" ? "CASH SHIELD" : "UNVERIFIED"}
+              </span>
+            </div>
+
+            {data.coreSleeve.regime === "DEPLOY_TOP_5" && data.coreSleeve.picks.length > 0 ? (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-white/50">
+                      <th className="py-2 pr-3 font-medium">Stock</th>
+                      <th className="py-2 px-2 text-right font-medium">Close</th>
+                      <th className="py-2 px-2 text-right font-medium">60D Return</th>
+                      <th className="py-2 px-2 text-right font-medium">20D Volatility</th>
+                      <th className="py-2 px-2 text-right font-medium">vs 20DMA</th>
+                      <th className="py-2 pl-2 text-right font-medium">Target Weight</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {data.coreSleeve.picks.map((p) => (
+                      <tr key={p.assetId}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-white">{p.ticker}</div>
+                          <div className="text-[11px] text-white/45">{p.sector ?? p.name}</div>
+                        </td>
+                        <td className="py-2.5 px-2 text-right tabular-nums text-white/85">{formatPrice(p.price, market)}</td>
+                        <td className="py-2.5 px-2 text-right tabular-nums text-emerald-300">+{p.return60dPct.toFixed(1)}%</td>
+                        <td className="py-2.5 px-2 text-right tabular-nums text-white/80">{p.volatility20dPct.toFixed(2)}%</td>
+                        <td className="py-2.5 px-2 text-right tabular-nums text-white/80">
+                          {p.distanceSma20Pct >= 0 ? "+" : ""}{p.distanceSma20Pct.toFixed(1)}%
+                        </td>
+                        <td className="py-2.5 pl-2 text-right tabular-nums font-bold text-amber-200">{p.targetWeightPct.toFixed(0)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-white/60">
+                {data.coreSleeve.regime === "CASH_SHIELD"
+                  ? `Cash shield active — ${data.coreSleeve.benchmarkTicker} is below its 50-day average.`
+                  : "Benchmark data unavailable — awaiting next completed session."}
+              </p>
+            )}
+          </section>
+        )}
+
         {/* Cycle Rebound Radar (Multi-Year Wave-Cycle ML Model) */}
         {cycleReport && cycleReport.candidates.length > 0 && (
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
