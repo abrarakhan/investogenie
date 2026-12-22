@@ -243,6 +243,15 @@ export default async function TopPicksPage({
                     ? ` · Top vs Bottom quartile win rate: ${cycleReport.top_quartile_win_pct.toFixed(0)}% vs ${cycleReport.bottom_quartile_win_pct.toFixed(0)}%`
                     : ""}.
                 </p>
+                {market === "IN" && cycleReport.delivery_model && (
+                  <p className="mt-1 text-[11px] text-cyan-200/75">
+                    {cycleReport.delivery_model.active
+                      ? `Delivery features active automatically (${cycleReport.delivery_model.available_dates} dates · ${cycleReport.delivery_model.matched_samples.toLocaleString()} samples${cycleReport.delivery_model.comparison?.auc_delta != null ? ` · OOS AUC ${cycleReport.delivery_model.comparison.auc_delta >= 0 ? "+" : ""}${cycleReport.delivery_model.comparison.auc_delta.toFixed(3)}` : ""}).`
+                      : cycleReport.delivery_model.status === "EVALUATED_REJECTED"
+                        ? `Delivery auto-check ran (${cycleReport.delivery_model.available_dates} dates · ${cycleReport.delivery_model.matched_samples.toLocaleString()} samples): kept OHLCV-only until delivery improves paired OOS AUC & Brier.`
+                        : `Delivery auto-trigger: collecting ${cycleReport.delivery_model.available_dates}/${cycleReport.delivery_model.required_dates} dates · ${cycleReport.delivery_model.matched_samples.toLocaleString()}/${cycleReport.delivery_model.required_samples.toLocaleString()} pullback samples (${cycleReport.delivery_model.progress_pct.toFixed(0)}%) — joins training automatically once ready and validated.`}
+                  </p>
+                )}
               </div>
               <span
                 className={`rounded-full border px-3 py-1 text-xs font-bold ${

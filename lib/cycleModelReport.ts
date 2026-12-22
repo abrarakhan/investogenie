@@ -20,6 +20,8 @@ export interface CycleCandidate {
   ibs_close: number;
   deliv_pct: number | null;
   deliv_delta_10d: number | null;
+  deliv_asof_lag?: number | null;
+  model_used?: "OHLCV_DELIVERY" | "OHLCV_ONLY";
   rebound_prob_pct: number;
   stop_price: number;
   target_price: number;
@@ -33,11 +35,42 @@ export interface CycleCandidate {
   };
 }
 
+export interface CycleDeliveryStatus {
+  status: "COLLECTING_DATA" | "EVALUATED_REJECTED" | "ACTIVE";
+  active: boolean;
+  available_dates: number;
+  required_dates: number;
+  matched_samples: number;
+  required_samples: number;
+  window_samples?: number;
+  window_coverage_pct: number;
+  required_coverage_pct: number;
+  progress_pct: number;
+  date_range?: [string, string] | null;
+  features: string[];
+  reason?: string;
+  activated_at?: string | null;
+  comparison?: {
+    oos_samples: number;
+    ohlcv_only_oos_auc: number | null;
+    with_delivery_oos_auc: number | null;
+    auc_delta: number | null;
+    ohlcv_only_brier: number;
+    with_delivery_brier: number;
+    brier_improvement: number;
+    with_delivery_top_q_win_pct: number;
+    with_delivery_bot_q_win_pct: number;
+    with_delivery_top_q_ret_pct: number;
+    with_delivery_bot_q_ret_pct: number;
+  };
+}
+
 export interface CycleModelReport {
   checkedAt: string;
   market: MarketId;
   assets_loaded: number;
   verdict: "VALIDATED_EDGE" | "RESEARCH_ONLY" | "INSUFFICIENT_DATA" | "INSUFFICIENT_OOS";
+  active_model?: "OHLCV_DELIVERY" | "OHLCV_ONLY";
   samples: number;
   distinct_dates: number;
   date_range?: [string, string];
@@ -51,6 +84,7 @@ export interface CycleModelReport {
   top_quartile_avg_ret_pct?: number;
   bottom_quartile_avg_ret_pct?: number;
   top_feature_weights?: Array<{ feature: string; weight: number }>;
+  delivery_model?: CycleDeliveryStatus;
   live_scored_count?: number;
   candidates: CycleCandidate[];
 }

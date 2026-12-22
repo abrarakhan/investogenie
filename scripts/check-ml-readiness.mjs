@@ -77,8 +77,12 @@ try {
   if (cycleResult.status === 0 && cycleResult.stdout.trim()) {
     cycleReport = JSON.parse(cycleResult.stdout.trim());
     report.cycle_model = cycleReport;
+    const dm = cycleReport.delivery_model;
+    const delivNote = dm
+      ? ` deliv=${dm.status}(${dm.available_dates}/${dm.required_dates}d,${dm.matched_samples}/${dm.required_samples}s)`
+      : "";
     console.log(
-      `[cycle-model] market=${market} verdict=${cycleReport.verdict} samples=${cycleReport.samples ?? 0} oos_auc=${cycleReport.oos_auc ?? "n/a"} live=${cycleReport.live_scored_count ?? 0}`,
+      `[cycle-model] market=${market} verdict=${cycleReport.verdict} model=${cycleReport.active_model ?? "OHLCV_ONLY"}${delivNote} samples=${cycleReport.samples ?? 0} oos_auc=${cycleReport.oos_auc ?? "n/a"} live=${cycleReport.live_scored_count ?? 0}`,
     );
   } else {
     console.warn(`[cycle-model] cycle_model.py failed: ${cycleResult.stderr || cycleResult.stdout}`);
@@ -90,10 +94,24 @@ try {
 let priorNotifiedAt = null;
 try {
   const existing = await workerQuery(
-    `select notified_at from public.ml_readiness_checks where market = $1`,
+    `select notified_at,
+            report_json->'cycle_model'->'delivery_model'->>'active' as prior_deliv_active,
+            report_json->'cycle_model'->'delivery_model'->>'activated_at' as prior_deliv_activated_at
+       from public.ml_readiness_checks where market = $1`,
     [market],
   );
   priorNotifiedAt = existing[0]?.notified_at ? new Date(existing[0].notified_at) : null;
+  const priorDelivActive = existing[0]?.prior_deliv_active === "true";
+  const priorDelivActivatedAt = existing[0]?.prior_deliv_activated_at ?? null;
+  if (cycleReport?.delivery_model?.active) {
+    cycleReport.delivery_model.activated_at = priorDelivActivatedAt ?? new Date().toISOString();
+    if (!priorDelivActive) {
+      const cmp = cycleReport.delivery_model.comparison;
+      console.log(
+        `[cycle-model] DELIVERY_FEATURES_ACTIVATED market=${market} dates=${cycleReport.delivery_model.available_dates} samples=${cycleReport.delivery_model.matched_samples} auc=${cmp?.ohlcv_only_oos_auc ?? "n/a"}->${cmp?.with_delivery_oos_auc ?? "n/a"}`,
+      );
+    }
+  }
 
   await workerQuery(
     `insert into public.ml_readiness_checks (
