@@ -183,8 +183,14 @@ class MeeshoRegression(unittest.TestCase):
         self.assertAlmostEqual(result["atr"], 8.76, places=2)
 
     def test_without_the_session_it_reads_execution_ready(self):
-        """The defect itself: this is what the screen showed all morning."""
-        self.assertEqual(self._run(None)["status"], "EXECUTION_READY")
+        """With tighter anti-chasing ceilings (5D<=10%, SMA20<=6%), MEESHO is now blocked even
+        without the intraday session — while session_hold and session_reversal still pass."""
+        result = self._run(None)
+        self.assertEqual(result["status"], "RISK_OFF")
+        self.assertTrue(gate(result, "session_hold")["passed"])
+        self.assertTrue(gate(result, "session_reversal")["passed"])
+        self.assertFalse(gate(result, "extension_5d")["passed"])
+        self.assertFalse(gate(result, "sma20_extension")["passed"])
 
     def test_with_the_session_it_is_blocked(self):
         result = self._run(self.data["session"])
