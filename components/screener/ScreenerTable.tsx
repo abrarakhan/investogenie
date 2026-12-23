@@ -186,7 +186,7 @@ export default function ScreenerTable({
   marketOpen?: boolean;
 }) {
   const router = useRouter();
-  const { chart, closeChart, bindChartGesture } = useTradingViewChart();
+  const { chart, openChart, closeChart, bindChartGesture } = useTradingViewChart();
   const [q, setQ] = useState("");
   const [market, setMarket] = useState<MarketFilter>("ALL");
   const [setup, setSetup] = useState<SetupFilter>("SETUPS");
@@ -459,9 +459,18 @@ export default function ScreenerTable({
                           ))}
                         </span>
                       )}
-                      <a href={tradeLedgerHref(r, lv, activeStrategy)} className="mt-2 block text-[10px] font-semibold text-[var(--ig-accent)] hover:underline">
-                        Track purchased trade
-                      </a>
+                      <div className="mt-2 flex items-center gap-3">
+                        <a href={tradeLedgerHref(r, lv, activeStrategy)} className="text-[10px] font-semibold text-[var(--ig-accent)] hover:underline">
+                          Track purchased trade
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => openChart({ ticker: r.ticker, exchange: r.exchange })}
+                          className="text-[10px] font-semibold text-cyan-300/85 hover:text-cyan-200 hover:underline"
+                        >
+                          Chart
+                        </button>
+                      </div>
                     </td>
                     <td className="px-4 py-3"><ActionBadge dir={lv.dir} state={lv.state} noSetup={!activeStrategy && r.verdict === "NO_SETUP"} /></td>
                     <td className="px-4 py-3 text-right tabular-nums">
@@ -522,7 +531,7 @@ export default function ScreenerTable({
             <div
               key={`${r.exchange}:${r.ticker}`}
               {...bindChartGesture({ ticker: r.ticker, exchange: r.exchange })}
-              className="pointer-coarse:select-none touch-pan-y rounded-2xl border border-white/10 bg-white/[0.02] p-4"
+              className="select-none [-webkit-touch-callout:none] touch-pan-y rounded-2xl border border-white/10 bg-white/[0.02] p-4"
             >
               {/* Header: ticker + action + verdict/strategy */}
               <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -531,6 +540,13 @@ export default function ScreenerTable({
                     <span className="text-base font-semibold">{r.ticker}</span>
                     <span className="font-mono text-[10px] font-semibold text-[var(--ig-accent)]">{swingDisplayScore(r, activeStrategy).toFixed(1)}</span>
                     <span className="text-[10px] uppercase text-white/30">{r.exchange} · {r.assetClass}</span>
+                    <button
+                      type="button"
+                      onClick={() => openChart({ ticker: r.ticker, exchange: r.exchange })}
+                      className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200"
+                    >
+                      Chart
+                    </button>
                   </div>
                   <div className="mt-1 tabular-nums">
                     <span className="text-lg font-bold">{fmt2(lv.current)}</span>

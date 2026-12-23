@@ -15,8 +15,9 @@ export interface ChartSymbol {
 export type ChartGestureProps = HTMLAttributes<HTMLElement>;
 
 const INTERACTIVE_SELECTOR = "a,button,input,select,textarea,summary,form,[data-chart-ignore]";
-const LONG_PRESS_MS = 550;
-const MOVE_TOLERANCE_PX = 12;
+const LONG_PRESS_MS = 450;
+const MOVE_TOLERANCE_PX = 18;
+const DOUBLE_TAP_MS = 320;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -38,6 +39,9 @@ export function useTradingViewChart() {
   const [chart, setChart] = useState<ChartSymbol | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  const lastTouchAt = useRef<number>(0);
+  const lastTap = useRef<{ key: string; at: number } | null>(null);
+  const longPressFired = useRef<boolean>(false);
 
   const cancelLongPress = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -48,37 +52,60 @@ export function useTradingViewChart() {
 
   useEffect(() => cancelLongPress, [cancelLongPress]);
 
-  const bindChartGesture = useCallback((symbol: ChartSymbol): ChartGestureProps => ({
-    title: `Double-click or long-press to open ${symbol.ticker} chart`,
-    onDoubleClick: (event: ReactMouseEvent<HTMLElement>) => {
-      if (isInteractiveTarget(event.target)) return;
-      event.preventDefault();
-      setChart(symbol);
-    },
-    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
-      if ((event.pointerType !== "touch" && event.pointerType !== "pen") || isInteractiveTarget(event.target)) return;
-      cancelLongPress();
-      start.current = { x: event.clientX, y: event.clientY };
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        start.current = null;
+  const bindChartGesture = useCallback((symbol: ChartSymbol): ChartGestureProps => {
+    const key = `${symbol.market ?? ""}:${symbol.exchange}:${symbol.ticker}`;
+    return {
+      title: `Tap Chart, double-click, or long-press to open ${symbol.ticker} chart`,
+      onDoubleClick: (event: ReactMouseEvent<HTMLElement>) => {
+        if (isInteractiveTarget(event.target)) return;
+        event.preventDefault();
         setChart(symbol);
-      }, LONG_PRESS_MS);
-    },
-    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
-      if (!start.current) return;
-      if (Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > MOVE_TOLERANCE_PX) cancelLongPress();
-    },
-    onPointerUp: cancelLongPress,
-    onPointerCancel: cancelLongPress,
-    onContextMenu: (event) => {
-      const pointerType = (event.nativeEvent as PointerEvent).pointerType;
-      if (isInteractiveTarget(event.target) || (pointerType !== "touch" && pointerType !== "pen" && !start.current)) return;
-      event.preventDefault();
-      cancelLongPress();
-      setChart(symbol);
-    },
-  }), [cancelLongPress]);
+      },
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+        if ((event.pointerType !== "touch" && event.pointerType !== "pen") || isInteractiveTarget(event.target)) return;
+        lastTouchAt.current = Date.now();
+        longPressFired.current = false;
+        cancelLongPress();
+        start.current = { x: event.clientX, y: event.clientY };
+        timer.current = setTimeout(() => {
+          timer.current = null;
+          start.current = null;
+          longPressFired.current = true;
+          setChart(symbol);
+        }, LONG_PRESS_MS);
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        if (!start.current) return;
+        if (Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > MOVE_TOLERANCE_PX) cancelLongPress();
+      },
+      onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+        const wasTouch = event.pointerType === "touch" || event.pointerType === "pen";
+        const moved = start.current
+          ? Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > MOVE_TOLERANCE_PX
+          : false;
+        cancelLongPress();
+        if (!wasTouch || moved || longPressFired.current || isInteractiveTarget(event.target)) return;
+        const now = Date.now();
+        if (lastTap.current && lastTap.current.key === key && now - lastTap.current.at <= DOUBLE_TAP_MS) {
+          lastTap.current = null;
+          setChart(symbol);
+        } else {
+          lastTap.current = { key, at: now };
+        }
+      },
+      onPointerCancel: cancelLongPress,
+      onContextMenu: (event) => {
+        if (isInteractiveTarget(event.target)) return;
+        const pointerType = (event.nativeEvent as PointerEvent).pointerType;
+        const recentTouch = Date.now() - lastTouchAt.current < 1500;
+        if (pointerType !== "touch" && pointerType !== "pen" && !start.current && !recentTouch) return;
+        event.preventDefault();
+        cancelLongPress();
+        longPressFired.current = true;
+        setChart(symbol);
+      },
+    };
+  }, [cancelLongPress]);
 
   return { chart, openChart: setChart, closeChart, bindChartGesture };
 }

@@ -4,6 +4,12 @@ import { getSessionUser } from "@/lib/auth";
 import { normalizeMarket } from "@/lib/markets";
 import { getTopPicks, topPickQuoteTime, type TopPickItem } from "@/lib/topPicks";
 import { getCycleModelReport } from "@/lib/cycleModelReport";
+import {
+  TopPicksChartButton,
+  TopPicksChartCard,
+  TopPicksChartProvider,
+  TopPicksChartRow,
+} from "@/components/charts/TopPicksChartProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +68,7 @@ export default async function TopPicksPage({
       {market === "IN" && data.picks.length > 0 && !data.picks.some((pick) => pick.cappedEntry?.state === "Entry zone") && (
         <p className="mb-4 text-sm text-white/65">No verified entries inside the price cap.</p>
       )}
+      <TopPicksChartProvider>
       <div className="space-y-6">
         {/* Market Health Banner */}
         <section className={`rounded-2xl border p-5 sm:p-6 ${statusStyles}`}>
@@ -121,8 +128,9 @@ export default async function TopPicksPage({
             {data.picks.map((pick, idx) => {
               const quoteTime = topPickQuoteTime(pick, market);
               return (
-                <article
+                <TopPicksChartCard
                   key={`${pick.category}:${pick.assetId}`}
+                  symbol={{ ticker: pick.ticker, exchange: pick.exchange, market }}
                   className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6"
                 >
                   <div>
@@ -135,6 +143,7 @@ export default async function TopPicksPage({
                           <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BADGE_CLASSES[pick.badgeTone]}`}>
                             {pick.categoryLabel}
                           </span>
+                          <TopPicksChartButton symbol={{ ticker: pick.ticker, exchange: pick.exchange, market }} />
                         </div>
                         <p className="mt-1 text-xs text-white/55">
                           {pick.name}{pick.sector ? ` · ${pick.sector}` : ""} · {pick.exchange}
@@ -219,7 +228,7 @@ export default async function TopPicksPage({
                       <span className="font-semibold text-rose-300/90">Risk watch:</span> {pick.riskWatch}
                     </div>
                   </div>
-                </article>
+                </TopPicksChartCard>
               );
             })}
           </div>
@@ -269,9 +278,15 @@ export default async function TopPicksPage({
                   </thead>
                   <tbody className="divide-y divide-white/5">
                     {data.coreSleeve.picks.map((p) => (
-                      <tr key={p.assetId}>
+                      <TopPicksChartRow
+                        key={p.assetId}
+                        symbol={{ ticker: p.ticker, exchange: p.exchange, market }}
+                      >
                         <td className="py-2.5 pr-3">
-                          <div className="font-semibold text-white">{p.ticker}</div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-white">{p.ticker}</span>
+                            <TopPicksChartButton symbol={{ ticker: p.ticker, exchange: p.exchange, market }} />
+                          </div>
                           <div className="text-[11px] text-white/45">{p.sector ?? p.name}</div>
                         </td>
                         <td className="py-2.5 px-2 text-right tabular-nums text-white/85">{formatPrice(p.price, market)}</td>
@@ -281,7 +296,7 @@ export default async function TopPicksPage({
                           {p.distanceSma20Pct >= 0 ? "+" : ""}{p.distanceSma20Pct.toFixed(1)}%
                         </td>
                         <td className="py-2.5 pl-2 text-right tabular-nums font-bold text-amber-200">{p.targetWeightPct.toFixed(0)}%</td>
-                      </tr>
+                      </TopPicksChartRow>
                     ))}
                   </tbody>
                 </table>
@@ -351,9 +366,15 @@ export default async function TopPicksPage({
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {cycleReport.candidates.slice(0, 10).map((c) => (
-                    <tr key={c.asset_id}>
+                    <TopPicksChartRow
+                      key={c.asset_id}
+                      symbol={{ ticker: c.ticker, exchange: market === "IN" ? "NSE" : "US", market }}
+                    >
                       <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-white">{c.ticker}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-white">{c.ticker}</span>
+                          <TopPicksChartButton symbol={{ ticker: c.ticker, exchange: market === "IN" ? "NSE" : "US", market }} />
+                        </div>
                         <div className="text-[11px] text-white/45">{c.sector ?? c.name}</div>
                       </td>
                       <td className="py-2.5 px-2 text-right tabular-nums text-white/85">{formatPrice(c.price, market)}</td>
@@ -380,7 +401,7 @@ export default async function TopPicksPage({
                       <td className="py-2.5 pl-2 text-right tabular-nums text-white/85">
                         {formatPrice(c.prev_high, market)}
                       </td>
-                    </tr>
+                    </TopPicksChartRow>
                   ))}
                 </tbody>
               </table>
@@ -391,6 +412,7 @@ export default async function TopPicksPage({
           </section>
         )}
       </div>
+      </TopPicksChartProvider>
     </AppShell>
   );
 }
