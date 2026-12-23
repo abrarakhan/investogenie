@@ -140,8 +140,14 @@ export default function SectorThrustPanel({
                       <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] uppercase text-white/55">
                         {g.groupLevel === "INDUSTRY" ? "Industry" : "Broad Sector"}
                       </span>
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${groupStatusTone(g.status)}`}>
-                        {g.status}
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          g.status === "UNVERIFIED" && priceCovPct >= 50
+                            ? "border-white/15 bg-white/[0.06] text-white/60"
+                            : groupStatusTone(g.status)
+                        }`}
+                      >
+                        {g.status === "UNVERIFIED" && priceCovPct >= 50 ? "QUIET / NO THRUST" : g.status}
                       </span>
                       {g.firstTriggeredAt && (
                         <span className="font-mono text-[11px] text-emerald-300/85">

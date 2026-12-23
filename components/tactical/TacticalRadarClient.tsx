@@ -203,6 +203,78 @@ export default function TacticalRadarClient({
         </div>
       </section>
 
+      {/* Always-visible Sector Thrust Summary strip */}
+      <section className="rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-sky-300/85">
+              Sector Thrust
+            </span>
+            {sectorThrust.activeGroupCount > 0 ? (
+              <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                {sectorThrust.activeGroupCount} Active Thrust
+              </span>
+            ) : sectorThrust.groups.some((g) => g.status === "WATCH") ? (
+              <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold text-sky-200">
+                {sectorThrust.groups.filter((g) => g.status === "WATCH").length} Watch
+              </span>
+            ) : (
+              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/70">
+                No Active Thrust
+              </span>
+            )}
+            <span className="text-[11px] text-white/45">
+              {sectorThrust.status} · {sectorThrust.eligibleUniverseCount} stocks scanned
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab("SECTOR_THRUST")}
+            className="text-[11px] font-semibold text-sky-300 hover:text-sky-200 hover:underline"
+          >
+            Open Sector Thrust →
+          </button>
+        </div>
+
+        {sectorThrust.groups.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {[...sectorThrust.groups]
+              .sort((a, b) => {
+                const rank = (s: string) => s === "ACTIVE" ? 0 : s === "WATCH" ? 1 : s === "FADED" ? 2 : 3;
+                return rank(a.status) - rank(b.status) || (b.medianReturnPct ?? -999) - (a.medianReturnPct ?? -999);
+              })
+              .slice(0, 4)
+              .map((g) => {
+                const tone = g.status === "ACTIVE"
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
+                  : g.status === "WATCH"
+                    ? "border-sky-400/35 bg-sky-500/10 text-sky-100"
+                    : "border-white/10 bg-black/25 text-white/80";
+                return (
+                  <button
+                    key={`${g.groupLevel}:${g.groupKey}`}
+                    type="button"
+                    onClick={() => setActiveTab("SECTOR_THRUST")}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors hover:border-white/30 ${tone}`}
+                  >
+                    <span className="font-semibold">{g.groupLabel}</span>
+                    {g.medianReturnPct !== null && (
+                      <span className={`font-mono ${g.medianReturnPct >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                        {formatPct(g.medianReturnPct)}
+                      </span>
+                    )}
+                    {g.medianRvol !== null && (
+                      <span className="font-mono text-white/55">{g.medianRvol.toFixed(2)}x</span>
+                    )}
+                    {g.status === "ACTIVE" && <span className="text-[9px] font-bold uppercase text-emerald-300">ACTIVE</span>}
+                    {g.status === "WATCH" && <span className="text-[9px] font-bold uppercase text-sky-300">WATCH</span>}
+                  </button>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
       {/* Bucket selector tabs */}
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
         {BUCKET_ORDER.map((key) => {
