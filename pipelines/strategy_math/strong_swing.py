@@ -215,7 +215,7 @@ def assess(raw: dict[str, Any]) -> dict[str, Any]:
         _gate("relative_strength", "Relative strength", (relative_strength if relative_strength is not None else -math.inf) > 0, "Benchmark comparison unavailable." if relative_strength is None else f"{relative_strength:.1f}% vs benchmark over 20 sessions."),
         _gate("clearance", "Decisive breakout", clearance >= .25, f"{clearance:.2f} ATR above the {level:.2f} 20-session high on the {signal_day}; requires 0.25."),
         _gate("close_quality", "Strong close", close_location >= .7, f"The {signal_day} closed at {js_round(close_location * 100)}% of its range; requires top 30%."),
-        _gate("volume", "Volume confirmation", volume_ratio >= 1.5, f"{volume_ratio:.2f}x 20-session average on the {signal_day}; requires 1.50x."),
+        _gate("volume", "Volume confirmation", volume_ratio >= 1.5, f"{volume_ratio:.2f}x 20-session average on the {signal_day}; requires 1.50x." + (" Elevated high-volume surge (informational — not blocked)." if volume_ratio >= 3.5 else "")),
         _gate("follow_through", "Two-close follow-through", follow_through, f"Both latest closes must hold above {entry:.2f}."),
         _gate("market_regime", "Market regime", regime, "Benchmark data unavailable — regime cannot be assessed." if not benchmark else "Benchmark is above a rising 50 SMA; normal sizing." if regime else "Selective regime: use 50% position size and demand relative strength.", "execution", False),
         _gate("market_shock", "Market shock", not market_shock, "Two-session benchmark move unavailable." if bench_two_day is None else f"{bench_two_day:.1f}% over two sessions; entries stop at -4%.", "execution"),

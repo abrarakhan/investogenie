@@ -560,6 +560,8 @@ export async function getTacticalRadar(
              and ${radarEquityFilter}
              and td.close >= $2
              and td.distance_sma_200_pct > 0
+             and td.distance_sma_50_pct is not null
+             and td.distance_sma_50_pct < td.distance_sma_200_pct
              and (
                (td.ibs_close is not null and td.ibs_close <= 0.25 and coalesce(td.return_5d, 0) <= -2.5)
                or (td.rsi_14 between 20 and 42 and (td.return_5d <= -3 or td.distance_sma_20_pct <= -3))

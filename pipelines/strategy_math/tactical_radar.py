@@ -568,9 +568,9 @@ def assess(payload: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         base_txt = (
-            f"+{dist200:.1f}% > 200DMA"
+            f"+{dist200:.1f}% > 50>200DMA"
             if dist200 is not None and dist200 >= 0
-            else "near 200DMA"
+            else "Golden-cross uptrend"
         )
         ibs_txt = f"IBS {ibs * 100:.0f}% · " if ibs is not None else ""
         ret5_txt = f"5D {ret5:+.1f}% · " if ret5 is not None else ""
