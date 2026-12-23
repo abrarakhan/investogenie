@@ -1294,7 +1294,7 @@ const tradableStocks: HelpArticle = {
       <H2>Tier 2 — next in line (watch, prepare orders)</H2>
       <UL>
         <LI><strong>Armed Swing · Armed</strong> — place a buy-stop limit order in advance; it only fills if the breakout happens.</LI>
-        <LI><strong>Strong Swing · Pullback candidate</strong> — confirmed, but price has run more than 0.5 ATR past the entry or sits more than 15% above its 20-day average. Don&apos;t chase. A pullback does not reactivate it automatically; it needs a fresh confirmed breakout.</LI>
+        <LI><strong>Strong Swing · Pullback candidate</strong> — confirmed, but price has run more than 0.5 ATR past the entry or sits more than 6% above its 20-day average. Don&apos;t chase. A pullback does not reactivate it automatically; it needs a fresh confirmed breakout.</LI>
         <LI><strong>Momentum Ignition V2 · Pre-ignition / First thrust / Retest setup</strong> — within 3% of the trigger, or broken out but still missing volume or a strong close.</LI>
         <LI><strong>Trend Continuation · Impulse detected</strong> — a heavy-volume range breakout on day one. It is re-checked after 10:15 IST on day two and may turn <strong>Continuation ready</strong>. Only the confirmed day-two breakout path can unlock a protected manual plan; auto-buy remains disabled.</LI>
       </UL>
@@ -1357,7 +1357,7 @@ const strongSwingArticle: HelpArticle = {
         rows={[
           { k: "Entry discipline", v: "Live price at the entry and no more than 0.5 ATR above it — otherwise Pullback candidate. A purchase outside that zone is refused." },
           { k: "Results blackout (India)", v: "A verified results calendar with no company results within three sessions. In the US the calendar has no coverage, so the check is shown but does not block." },
-          { k: "Extension", v: "5-session return ≤ 30%, 10-session ≤ 50%, ≤ 15% above the 20-day average." },
+          { k: "Extension", v: "5-session return ≤ 10%, 10-session ≤ 18%, ≤ 6% above the 20-day average." },
           { k: "Volatility / stop risk", v: "ATR ≤ 5% of price; stop no more than 7% away." },
           { k: "Liquidity, price, circuits", v: "Traded-value and price floors; fewer than two circuit-like sessions in 20." },
           { k: "Live checks (India)", v: "A current Breeze quote, bid-ask spread ≤ 0.75% and at least 3% room above the lower circuit." },
@@ -1392,7 +1392,7 @@ invalidated    = latest close below breakout level − 1 × ATR`}</Formula>
       <H2>Statuses</H2>
       <UL>
         <LI><strong>Execution ready</strong> — every blocking gate passes; a plan is frozen when you log the trade.</LI>
-        <LI><strong>Pullback candidate</strong> — technically confirmed but outside the buy zone (above it, or trading below the entry) or more than 15% above its 20-day average. Not buyable. A later pullback does not reactivate it automatically: Execution ready still needs a current breakout with two confirming closes.</LI>
+        <LI><strong>Pullback candidate</strong> — technically confirmed but outside the entry zone (above it, or trading below the entry) or more than 6% above its 20-day average. Not entry-eligible. A later pullback does not reactivate it automatically: Execution ready still needs a current breakout with two confirming closes.</LI>
         <LI><strong>Awaiting confirmation</strong> — some technical gates still fail.</LI>
         <LI><strong>Risk off</strong> — an extension, volatility, stop-width, liquidity, circuit, results or live-data check failed.</LI>
         <LI><strong>Invalidated</strong> — the unfilled setup failed a full ATR below its breakout level. Stops activate only after a purchase is recorded in the ledger.</LI>
